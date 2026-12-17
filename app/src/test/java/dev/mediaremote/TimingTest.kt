@@ -3,6 +3,8 @@ package dev.mediaremote
 import dev.mediaremote.data.extrapolatePosition
 import dev.mediaremote.data.isExpired
 import dev.mediaremote.data.isOnline
+import dev.mediaremote.data.minutesUntil
+import dev.mediaremote.executor.fitWithin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -30,6 +32,19 @@ class TimingTest {
         assertTrue(isExpired(createdAtMs = 0, nowMs = 60_001))
         assertFalse(isExpired(createdAtMs = 0, nowMs = 60_000))
         assertFalse(isExpired(createdAtMs = null, nowMs = 60_001))
+    }
+
+    @Test fun `minutes left round up and stop at zero`() {
+        assertEquals(1, minutesUntil(targetMs = 1, nowMs = 0))
+        assertEquals(1, minutesUntil(targetMs = 60_000, nowMs = 0))
+        assertEquals(2, minutesUntil(targetMs = 60_001, nowMs = 0))
+        assertEquals(0, minutesUntil(targetMs = 0, nowMs = 5_000))
+    }
+
+    @Test fun `artwork shrinks to fit and is never enlarged`() {
+        assertEquals(480 to 270, fitWithin(1920, 1080, 480))
+        assertEquals(100 to 50, fitWithin(100, 50, 480))
+        assertEquals(480 to 1, fitWithin(5000, 2, 480))
     }
 
     @Test fun `online needs both the flag and a recent heartbeat`() {

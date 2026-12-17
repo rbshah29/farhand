@@ -46,6 +46,7 @@ fun SetupScreen(app: App, uid: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val controllable by app.settings.controllable.collectAsStateWithLifecycle(initialValue = false)
+    val stayAwake by app.settings.stayAwake.collectAsStateWithLifecycle(initialValue = true)
 
     var resumes by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -96,29 +97,51 @@ fun SetupScreen(app: App, uid: String, onBack: () -> Unit) {
         ) { context.open(Permissions.notificationAccessIntent(context)) }
         Step(
             title = "Battery",
-            body = "Lets this device keep listening for commands while the screen is off.",
+            body = "Lets this device answer while its screen is off. Without it, Android cuts it off after a while.",
             done = batteryExempt,
         ) { context.open(Permissions.batteryExemptionIntent(context)) }
 
         val canEnable = hasAccess || controllable
-        Row(
-            Modifier.fillMaxWidth()
-                .toggleable(value = controllable, enabled = canEnable, role = Role.Switch) { enabled ->
-                    scope.launch {
-                        app.settings.setControllable(enabled)
-                        if (enabled) CommandService.startIfEnabled(app) else CommandService.stop(context, uid)
-                    }
-                }
-                .padding(vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Allow control of this device", style = MaterialTheme.typography.titleMedium)
-                if (!canEnable) Text("Grant notification access first", style = MaterialTheme.typography.bodySmall)
+        ToggleRow(
+            title = "Allow control of this device",
+            body = if (canEnable) null else "Grant notification access first",
+            checked = controllable,
+            enabled = canEnable,
+        ) { enabled ->
+            scope.launch {
+                app.settings.setControllable(enabled)
+                if (enabled) CommandService.startIfEnabled(app) else CommandService.stop(context, uid)
             }
-            Switch(checked = controllable, onCheckedChange = null, enabled = canEnable)
         }
+        ToggleRow(
+            title = "Stay reachable while asleep",
+            body = "Uses more battery. When off, commands may be missed once the screen has been off for a while.",
+            checked = stayAwake,
+            enabled = controllable,
+        ) { enabled -> scope.launch { app.settings.setStayAwake(enabled) } }
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    title: String,
+    body: String?,
+    checked: Boolean,
+    enabled: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (body != null) Text(body, style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 

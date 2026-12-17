@@ -5,7 +5,12 @@ enum class CommandType(val wire: String) {
     PAUSE("pause"),
     NEXT("next"),
     PREVIOUS("prev"),
-    SEEK("seek");
+    SEEK("seek"),
+    VOLUME("volume"),
+    MUTE("mute"),
+    RING("ring"),
+    STOP_RING("stop_ring"),
+    SLEEP_TIMER("sleep_timer");
 
     companion object {
         fun fromWire(value: String?): CommandType? = entries.firstOrNull { it.wire == value }
@@ -50,3 +55,18 @@ data class NowPlaying(
     val speed: Float,
     val updatedAtMs: Long?,
 )
+
+data class Volume(val level: Int, val max: Int, val muted: Boolean)
+
+data class Battery(val percent: Int, val charging: Boolean)
+
+data class DeviceState(
+    val nowPlaying: NowPlaying? = null,
+    val artworkKey: String? = null,
+    val volume: Volume? = null,
+    val battery: Battery? = null,
+    val ringing: Boolean = false,
+    val sleepAtMs: Long? = null,
+)
+
+class Artwork(val key: String, val jpeg: ByteArray)

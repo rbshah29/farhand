@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -23,7 +24,7 @@ import dev.mediaremote.data.Command
 import dev.mediaremote.data.HEARTBEAT_MS
 import dev.mediaremote.data.isExpired
 import dev.mediaremote.executor.CommandException
-import dev.mediaremote.executor.MediaSessions
+import dev.mediaremote.executor.CommandExecutor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -44,7 +45,13 @@ class CommandService : Service() {
     private val app get() = application as App
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val changes = MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    private val sessions by lazy { MediaSessions(this) { changes.tryEmit(Unit) } }
+    private val executor by lazy { CommandExecutor(this, scope, ::onStateChanged) }
+    private val wakeLock by lazy {
+        getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "farhand:commands")
+            .apply { setReferenceCounted(false) }
+    }
+    private var notifiedRinging = false
     private var work: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -65,15 +72,25 @@ class CommandService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        sessions.start()
+        executor.start()
+        if (intent?.action == ACTION_STOP_RINGING) executor.stopRinging()
         if (work == null) work = scope.launch { watchUser() }
         return START_STICKY
     }
 
     override fun onDestroy() {
+        executor.stop()
         scope.cancel()
-        sessions.stop()
+        getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+        wakeLock.release()
         super.onDestroy()
+    }
+
+    private fun onStateChanged() {
+        changes.tryEmit(Unit)
+        if (executor.isRinging == notifiedRinging) return
+        notifiedRinging = executor.isRinging
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
     }
 
     private suspend fun watchUser() {
@@ -90,8 +107,17 @@ class CommandService : Service() {
         launch {
             while (true) {
                 app.devices.setPresence(uid, online = true)
-                sessions.start()
+                executor.start()
                 delay(HEARTBEAT_MS)
+            }
+        }
+        launch {
+            app.settings.stayAwake.collectLatest { stayAwake ->
+                if (!stayAwake) wakeLock.release()
+                while (stayAwake) {
+                    wakeLock.acquire(2 * HEARTBEAT_MS)
+                    delay(HEARTBEAT_MS)
+                }
             }
         }
         launch {
@@ -103,7 +129,15 @@ class CommandService : Service() {
         }
         launch {
             changes.tryEmit(Unit)
-            changes.debounce(400).collect { app.states.publish(uid, deviceId, sessions.nowPlaying()) }
+            var sentArtwork: String? = null
+            changes.debounce(400).collect {
+                val artwork = executor.artwork()
+                if (artwork != null && artwork.key != sentArtwork) {
+                    app.states.publishArtwork(uid, deviceId, artwork)
+                    sentArtwork = artwork.key
+                }
+                app.states.publish(uid, deviceId, executor.state())
+            }
         }
         launch {
             app.commands.incoming(uid, deviceId)
@@ -122,13 +156,13 @@ class CommandService : Service() {
             if (isExpired(command.createdAtMs, System.currentTimeMillis())) {
                 throw CommandException("Arrived too late, so it was skipped")
             }
-            sessions.run(type, command.payload)
+            executor.execute(type, command.payload)
             null
         } catch (e: CommandException) {
             e.message
         } catch (e: RuntimeException) {
             Log.w(TAG, "Command ${command.id} failed", e)
-            "The media app did not accept the command"
+            "The device could not run the command"
         }
         app.commands.finish(uid, deviceId, command.id, error)
     }
@@ -141,13 +175,22 @@ class CommandService : Service() {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
+        val stopRinging = PendingIntent.getService(
+            this, 0,
+            Intent(this, CommandService::class.java).setAction(ACTION_STOP_RINGING),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val ringing = executor.isRinging
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_play)
-            .setContentTitle("This device can be controlled")
-            .setContentText("Your other signed-in devices can control media here")
+            .setContentTitle(if (ringing) "Ringing so you can find this device" else "This device can be controlled")
+            .setContentText(
+                if (ringing) "Tap Stop to silence it" else "Your other signed-in devices can control media here",
+            )
             .setContentIntent(open)
             .setOngoing(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .apply { if (ringing) addAction(R.drawable.ic_volume_off, "Stop", stopRinging) }
             .build()
     }
 
@@ -155,6 +198,7 @@ class CommandService : Service() {
         private const val TAG = "CommandService"
         private const val CHANNEL_ID = "remote_control"
         private const val NOTIFICATION_ID = 1
+        private const val ACTION_STOP_RINGING = "dev.mediaremote.STOP_RINGING"
 
         private fun isStartRefusal(e: IllegalStateException): Boolean =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException
@@ -174,7 +218,7 @@ class CommandService : Service() {
             app.stopService(Intent(app, CommandService::class.java))
             if (uid != null) {
                 app.devices.setPresence(uid, online = false)
-                app.states.publish(uid, app.settings.deviceId(), null)
+                app.states.clear(uid, app.settings.deviceId())
             }
         }
     }

@@ -23,3 +23,6 @@ fun extrapolatePosition(
 
 fun NowPlaying.positionAt(nowMs: Long): Long =
     extrapolatePosition(positionMs, durationMs, isPlaying, speed, nowMs - (updatedAtMs ?: nowMs))
+
+fun minutesUntil(targetMs: Long, nowMs: Long): Long =
+    ((targetMs - nowMs).coerceAtLeast(0) + 59_999) / 60_000

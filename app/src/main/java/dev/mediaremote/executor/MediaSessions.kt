@@ -2,6 +2,7 @@ package dev.mediaremote.executor
 
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -14,9 +15,10 @@ import dev.mediaremote.data.NowPlaying
 import dev.mediaremote.data.extrapolatePosition
 import dev.mediaremote.service.MediaListener
 
-class CommandException(message: String) : Exception(message)
-
 class MediaSessions(context: Context, private val onChanged: () -> Unit) {
+    var artworkStale = true
+        private set
+
     private val manager = context.getSystemService(MediaSessionManager::class.java)
     private val listener = ComponentName(context, MediaListener::class.java)
     private val handler = Handler(Looper.getMainLooper())
@@ -25,7 +27,10 @@ class MediaSessions(context: Context, private val onChanged: () -> Unit) {
 
     private val callback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) = onChanged()
-        override fun onMetadataChanged(metadata: MediaMetadata?) = onChanged()
+        override fun onMetadataChanged(metadata: MediaMetadata?) {
+            artworkStale = true
+            onChanged()
+        }
     }
 
     private val sessionsListener =
@@ -68,6 +73,18 @@ class MediaSessions(context: Context, private val onChanged: () -> Unit) {
         )
     }
 
+    fun takeArtwork(): Bitmap? {
+        artworkStale = false
+        val metadata = pick(null)?.metadata ?: return null
+        return metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+    }
+
+    fun pauseAll() {
+        controllers.filter(::isPlaying).forEach { it.transportControls.pause() }
+    }
+
     fun run(type: CommandType, payload: Map<String, Any?>) {
         if (!start()) throw CommandException("Notification access is not granted on this device")
         val controller = pick(payload["app"] as? String)
@@ -85,6 +102,7 @@ class MediaSessions(context: Context, private val onChanged: () -> Unit) {
                 val target = (position(controller) + delta).coerceAtLeast(0)
                 controls.seekTo(if (duration > 0) target.coerceAtMost(duration) else target)
             }
+            else -> throw CommandException("Not a media command: ${type.wire}")
         }
     }
 
