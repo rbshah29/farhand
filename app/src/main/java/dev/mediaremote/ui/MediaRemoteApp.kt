@@ -115,6 +115,8 @@ private fun LoginScreen(app: App) {
 
 private const val SCREEN_DEVICES = "devices"
 private const val SCREEN_SETUP = "setup"
+private const val SCREEN_ADD_TV = "add_tv"
+private const val TV_PREFIX = "tv:"
 
 @Composable
 private fun Home(app: App, uid: String, openRemote: Boolean, onRemoteOpened: () -> Unit) {
@@ -138,11 +140,14 @@ private fun Home(app: App, uid: String, openRemote: Boolean, onRemoteOpened: () 
         onPauseOrDispose { job.cancel() }
     }
 
-    when (screen) {
-        SCREEN_DEVICES -> DeviceListScreen(
+    val current = screen
+    when {
+        current == SCREEN_DEVICES -> DeviceListScreen(
             app = app,
             uid = uid,
             onOpen = { screen = it },
+            onOpenTv = { screen = TV_PREFIX + it },
+            onAddTv = { screen = SCREEN_ADD_TV },
             onSetup = { screen = SCREEN_SETUP },
             onSignOut = {
                 scope.launch {
@@ -155,8 +160,18 @@ private fun Home(app: App, uid: String, openRemote: Boolean, onRemoteOpened: () 
                 }
             },
         )
-        SCREEN_SETUP -> SetupScreen(app, uid, onBack = { screen = SCREEN_DEVICES })
-        else -> RemoteScreen(app, uid, deviceId = screen, onBack = { screen = SCREEN_DEVICES })
+        current == SCREEN_SETUP -> SetupScreen(app, uid, onBack = { screen = SCREEN_DEVICES })
+        current == SCREEN_ADD_TV -> AddTvScreen(
+            tvs = app.tvs,
+            onPaired = { screen = TV_PREFIX + it },
+            onBack = { screen = SCREEN_DEVICES },
+        )
+        current.startsWith(TV_PREFIX) -> TvRemoteScreen(
+            tvs = app.tvs,
+            tvId = current.removePrefix(TV_PREFIX),
+            onBack = { screen = SCREEN_DEVICES },
+        )
+        else -> RemoteScreen(app, uid, deviceId = current, onBack = { screen = SCREEN_DEVICES })
     }
 }
 

@@ -38,6 +38,8 @@ fun DeviceListScreen(
     app: App,
     uid: String,
     onOpen: (String) -> Unit,
+    onOpenTv: (String) -> Unit,
+    onAddTv: () -> Unit,
     onSetup: () -> Unit,
     onSignOut: () -> Unit,
 ) {
@@ -46,6 +48,7 @@ fun DeviceListScreen(
     val devices by remember(uid) {
         app.devices.observe(uid).catch { error = "Could not load devices: ${it.message}" }
     }.collectAsStateWithLifecycle(initialValue = null)
+    val tvs by app.tvs.paired.collectAsStateWithLifecycle(initialValue = emptyList())
     val controllable by app.settings.controllable.collectAsStateWithLifecycle(initialValue = false)
     val now = rememberNow(15_000)
     val scope = rememberCoroutineScope()
@@ -62,6 +65,18 @@ fun DeviceListScreen(
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (others != null && others.isEmpty()) {
                 item { Text("No other devices yet. Install the app on one and sign in with this account.") }
+            }
+            items(tvs, key = { "tv:" + it.id }) { tv ->
+                Card(onClick = { onOpenTv(tv.id) }, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(tv.name, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "TV · Same Wi-Fi only",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
             items(others.orEmpty(), key = { it.id }) { device ->
                 Card(onClick = { onOpen(device.id) }, modifier = Modifier.fillMaxWidth()) {
@@ -81,6 +96,8 @@ fun DeviceListScreen(
                 }
             }
         }
+
+        OutlinedButton(onClick = onAddTv, modifier = Modifier.fillMaxWidth()) { Text("Add a TV") }
 
         removing?.let { device ->
             AlertDialog(

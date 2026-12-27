@@ -7,6 +7,7 @@ import dev.mediaremote.data.CommandRepository
 import dev.mediaremote.data.DeviceRepository
 import dev.mediaremote.data.Settings
 import dev.mediaremote.data.StateRepository
+import dev.mediaremote.tv.TvRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,4 +22,5 @@ class App : Application() {
     val devices by lazy { DeviceRepository(this, settings) }
     val commands by lazy { CommandRepository() }
     val states by lazy { StateRepository() }
+    val tvs by lazy { TvRepository(this) }
 }
