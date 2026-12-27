@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -19,14 +20,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.firebase.firestore.FirebaseFirestoreException
 import dev.mediaremote.App
 import dev.mediaremote.data.Device
 import dev.mediaremote.data.isOnline
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
 
 @Composable
 fun DeviceListScreen(
@@ -43,6 +48,8 @@ fun DeviceListScreen(
     }.collectAsStateWithLifecycle(initialValue = null)
     val controllable by app.settings.controllable.collectAsStateWithLifecycle(initialValue = false)
     val now = rememberNow(15_000)
+    val scope = rememberCoroutineScope()
+    var removing by remember { mutableStateOf<Device?>(null) }
 
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -58,16 +65,45 @@ fun DeviceListScreen(
             }
             items(others.orEmpty(), key = { it.id }) { device ->
                 Card(onClick = { onOpen(device.id) }, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(device.name, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            presenceLabel(device, now),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(device.name, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                presenceLabel(device, now),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (!isOnline(device.online, device.lastSeenMs, now)) {
+                            TextButton(onClick = { removing = device }) { Text("Remove") }
+                        }
                     }
                 }
             }
+        }
+
+        removing?.let { device ->
+            AlertDialog(
+                onDismissRequest = { removing = null },
+                title = { Text("Remove ${device.name}?") },
+                text = { Text("It comes back if you open Farhand on it again.") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            removing = null
+                            scope.launch {
+                                error = try {
+                                    app.devices.remove(uid, device.id)
+                                    null
+                                } catch (e: FirebaseFirestoreException) {
+                                    "Could not remove it: ${e.message}"
+                                }
+                            }
+                        },
+                    ) { Text("Remove") }
+                },
+                dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+            )
         }
 
         Text(if (controllable) "This device can be controlled" else "This device can't be controlled")

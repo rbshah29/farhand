@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Farhand</string>
+    <string name="tile_label">Play or pause other device</string>
+    <string name="widget_description">Controls the device you opened last</string>
+    <string name="previous">Previous</string>
+    <string name="play">Play</string>
+    <string name="next">Next</string>
 </resources>

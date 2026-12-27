@@ -16,5 +16,8 @@ internal fun commandsCol(uid: String, deviceId: String): CollectionReference =
 internal fun stateDoc(uid: String, deviceId: String): DocumentReference =
     devicesCol(uid).document(deviceId).collection("state").document("current")
 
+internal fun iconsDoc(uid: String, deviceId: String): DocumentReference =
+    devicesCol(uid).document(deviceId).collection("state").document("icons")
+
 internal fun artworkDoc(uid: String, deviceId: String): DocumentReference =
     devicesCol(uid).document(deviceId).collection("state").document("artwork")

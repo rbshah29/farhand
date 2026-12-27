@@ -45,6 +45,15 @@ class VolumeController(private val context: Context, private val onChanged: () -
         onChanged()
     }
 
+    fun step(steps: Int) {
+        requireAdjustable()
+        if (audio.isStreamMute(AudioManager.STREAM_MUSIC)) {
+            if (steps < 0) return
+            adjust(AudioManager.ADJUST_UNMUTE)
+        }
+        setLevel(audio.getStreamVolume(AudioManager.STREAM_MUSIC) + steps)
+    }
+
     fun setMuted(muted: Boolean) {
         requireAdjustable()
         adjust(if (muted) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE)

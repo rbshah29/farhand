@@ -36,12 +36,15 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.mediaremote.App
 import dev.mediaremote.service.CommandService
+import dev.mediaremote.service.RemoteService
+import dev.mediaremote.service.RemoteWidget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Composable
-fun MediaRemoteApp(app: App) {
+fun MediaRemoteApp(app: App, openRemote: Boolean, onRemoteOpened: () -> Unit) {
     val dark = isSystemInDarkTheme()
     val context = LocalContext.current
     val colors = when {
@@ -53,7 +56,7 @@ fun MediaRemoteApp(app: App) {
     MaterialTheme(colorScheme = colors) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.safeDrawingPadding()) {
-                if (app.firebaseReady) SignedInGate(app) else NotConfigured()
+                if (app.firebaseReady) SignedInGate(app, openRemote, onRemoteOpened) else NotConfigured()
             }
         }
     }
@@ -69,10 +72,10 @@ private fun NotConfigured() {
 }
 
 @Composable
-private fun SignedInGate(app: App) {
+private fun SignedInGate(app: App, openRemote: Boolean, onRemoteOpened: () -> Unit) {
     val user by app.auth.user.collectAsStateWithLifecycle(initialValue = null)
     val uid = user?.uid ?: app.auth.uid
-    if (uid == null) LoginScreen(app) else Home(app, uid)
+    if (uid == null) LoginScreen(app) else Home(app, uid, openRemote, onRemoteOpened)
 }
 
 @Composable
@@ -114,16 +117,23 @@ private const val SCREEN_DEVICES = "devices"
 private const val SCREEN_SETUP = "setup"
 
 @Composable
-private fun Home(app: App, uid: String) {
+private fun Home(app: App, uid: String, openRemote: Boolean, onRemoteOpened: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var screen by rememberSaveable(uid) { mutableStateOf(SCREEN_DEVICES) }
     BackHandler(enabled = screen != SCREEN_DEVICES) { screen = SCREEN_DEVICES }
 
+    LaunchedEffect(openRemote) {
+        if (!openRemote) return@LaunchedEffect
+        app.settings.remoteDevice.first()?.let { screen = it }
+        onRemoteOpened()
+    }
+
     LifecycleResumeEffect(uid) {
         val job = scope.launch {
             app.devices.register(uid)
             CommandService.startIfEnabled(app)
+            app.devices.removeLeftovers(uid)
         }
         onPauseOrDispose { job.cancel() }
     }
@@ -136,6 +146,9 @@ private fun Home(app: App, uid: String) {
             onSetup = { screen = SCREEN_SETUP },
             onSignOut = {
                 scope.launch {
+                    RemoteService.stop(context)
+                    app.settings.setRemoteDevice(null)
+                    RemoteWidget.show(context, null)
                     CommandService.stop(context, uid)
                     app.settings.setControllable(false)
                     app.auth.signOut()

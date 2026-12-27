@@ -41,7 +41,8 @@ class CommandExecutor(context: Context, scope: CoroutineScope, onChanged: () -> 
 
     fun execute(type: CommandType, payload: Map<String, Any?>) {
         when (type) {
-            CommandType.VOLUME -> volume.setLevel(payload.int("level"))
+            CommandType.VOLUME ->
+                if ("steps" in payload) volume.step(payload.int("steps")) else volume.setLevel(payload.int("level"))
             CommandType.MUTE -> volume.setMuted(
                 payload["muted"] as? Boolean ?: throw CommandException("Mute needs a muted value"),
             )
@@ -73,10 +74,13 @@ class CommandExecutor(context: Context, scope: CoroutineScope, onChanged: () -> 
         return artwork
     }
 
+    fun icon(packageName: String): ByteArray? = sessions.appInfo.icon(packageName)
+
     fun state(): DeviceState {
         val nowPlaying = sessions.nowPlaying()
         return DeviceState(
             nowPlaying = nowPlaying,
+            apps = sessions.apps(),
             artworkKey = artwork?.key?.takeIf { nowPlaying?.trackId() == artworkTrack },
             volume = volume.current(),
             battery = battery.current,

@@ -120,6 +120,7 @@ class CommandService : Service() {
                 }
             }
         }
+        launch { app.devices.removeLeftovers(uid) }
         launch {
             try {
                 app.commands.deleteOld(uid, deviceId)
@@ -130,13 +131,22 @@ class CommandService : Service() {
         launch {
             changes.tryEmit(Unit)
             var sentArtwork: String? = null
+            val icons = mutableMapOf<String, ByteArray?>()
             changes.debounce(400).collect {
                 val artwork = executor.artwork()
                 if (artwork != null && artwork.key != sentArtwork) {
                     app.states.publishArtwork(uid, deviceId, artwork)
                     sentArtwork = artwork.key
                 }
-                app.states.publish(uid, deviceId, executor.state())
+                val state = executor.state()
+                val newApps = state.apps.map { it.packageName }.filter { it !in icons }
+                if (newApps.isNotEmpty()) {
+                    newApps.forEach { icons[it] = executor.icon(it) }
+                    app.states.publishIcons(
+                        uid, deviceId, icons.mapNotNull { (app, icon) -> icon?.let { app to it } }.toMap(),
+                    )
+                }
+                app.states.publish(uid, deviceId, state)
             }
         }
         launch {

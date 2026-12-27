@@ -7,6 +7,13 @@ const val COMMAND_MAX_AGE_MS = 60_000L
 fun isOnline(online: Boolean, lastSeenMs: Long?, nowMs: Long): Boolean =
     online && lastSeenMs != null && nowMs - lastSeenMs < ONLINE_WINDOW_MS
 
+fun isLeftover(other: Device, self: Device, previousId: String?, nowMs: Long): Boolean = when {
+    other.id == self.id -> false
+    other.id == previousId -> true
+    else -> !other.stableId && other.model != null && other.model == self.model &&
+        !isOnline(other.online, other.lastSeenMs, nowMs)
+}
+
 fun isExpired(createdAtMs: Long?, nowMs: Long): Boolean =
     createdAtMs != null && nowMs - createdAtMs > COMMAND_MAX_AGE_MS
 

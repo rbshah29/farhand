@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +40,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.mediaremote.App
 import dev.mediaremote.service.CommandService
 import dev.mediaremote.util.Permissions
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @Composable
@@ -47,6 +50,12 @@ fun SetupScreen(app: App, uid: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val controllable by app.settings.controllable.collectAsStateWithLifecycle(initialValue = false)
     val stayAwake by app.settings.stayAwake.collectAsStateWithLifecycle(initialValue = true)
+
+    val thisDevice by remember(uid) {
+        app.devices.observe(uid)
+            .map { list -> app.settings.deviceId().let { id -> list.firstOrNull { it.id == id } } }
+            .catch { Log.w("SetupScreen", "Could not load this device's name", it) }
+    }.collectAsStateWithLifecycle(initialValue = null)
 
     var resumes by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -67,6 +76,12 @@ fun SetupScreen(app: App, uid: String, onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("Set up this device", onBack)
+        thisDevice?.let { device ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Name: ${device.name}", Modifier.weight(1f))
+                RenameButton(device.name) { app.devices.rename(uid, device.id, it) }
+            }
+        }
         Text("Only needed on devices you want to control. A device used just as the remote can skip this.")
 
         Step(
@@ -123,7 +138,7 @@ fun SetupScreen(app: App, uid: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun ToggleRow(
+internal fun ToggleRow(
     title: String,
     body: String?,
     checked: Boolean,

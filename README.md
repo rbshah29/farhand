@@ -4,8 +4,12 @@ Control the media playing on one Android device from another, signed in to the s
 Android 10+, no root.
 
 - Google sign-in, device list with online status
-- Play / pause / next / previous / seek, with title, album art and progress
-- Volume and mute, battery level, sleep timer
+- Play / pause / next / previous, with title, album art and a draggable seek bar
+- Pick which media app to control when several are open
+- Speed, shuffle, repeat, like and the app's own buttons, where the media app offers them to other apps
+- Volume and mute (the volume keys work while a remote is open), battery level, sleep timer
+- Player in the notification shade and on the lock screen, home screen widget, Quick Settings tile
+- Rename devices
 - Find device: rings at full alarm volume for up to a minute, even on silent
 
 ## Firebase setup (once)
@@ -37,6 +41,14 @@ On each device you want to control, open **Set up this device**, grant the permi
   image to `devices/{id}/state/artwork`. Neither needs Firebase Storage, which requires the Blaze plan.
 - With **Stay reachable while asleep** on, the target holds a partial wake lock so commands arrive with the
   screen off. It needs the battery exemption and uses more power. FCM would be lighter but needs Cloud Functions.
+- On the controller, `RemoteService` mirrors the target as a media session, which is what puts the player on
+  the lock screen. It stops after 15 minutes without playback. `MediaSessions` ignores that session, otherwise
+  two devices that control each other would loop.
+- The widget and tile act on the device you opened last. The widget is live while `RemoteService` runs;
+  otherwise it updates after a tap and about every 30 minutes.
+- A device keeps its entry when the app is reinstalled, unless the build is signed with a different key. Each
+  device clears its own old random-ID entries; offline ones can also be removed from the device list.
+- Install the same version on every device. Older versions reject commands they don't know.
 - Commands are sent in a transaction, so they fail when the controller is offline instead of being queued.
   The target also skips commands older than 60 seconds.
 - A device can only be controlled while its ongoing notification is showing.

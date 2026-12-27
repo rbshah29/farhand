@@ -7,8 +7,13 @@ import dev.mediaremote.data.CommandRepository
 import dev.mediaremote.data.DeviceRepository
 import dev.mediaremote.data.Settings
 import dev.mediaremote.data.StateRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class App : Application() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     val firebaseReady: Boolean by lazy { FirebaseApp.getApps(this).isNotEmpty() }
 
     val settings by lazy { Settings(this) }

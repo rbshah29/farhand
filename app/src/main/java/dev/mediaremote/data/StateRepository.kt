@@ -25,7 +25,20 @@ class StateRepository {
                         "speed" to it.speed,
                         "artworkKey" to state.artworkKey,
                         "updatedAt" to FieldValue.serverTimestamp(),
+                        "options" to mapOf(
+                            "canSeek" to it.options.canSeek,
+                            "canSetSpeed" to it.options.canSetSpeed,
+                            "shuffle" to it.options.shuffle,
+                            "repeat" to it.options.repeat?.wire,
+                            "liked" to it.options.liked,
+                            "custom" to it.options.custom.map { action ->
+                                mapOf("id" to action.id, "name" to action.name)
+                            },
+                        ),
                     )
+                },
+                "apps" to state.apps.map {
+                    mapOf("app" to it.packageName, "label" to it.label, "isPlaying" to it.isPlaying)
                 },
                 "volume" to state.volume?.let {
                     mapOf("current" to it.level, "max" to it.max, "muted" to it.muted)
@@ -41,9 +54,14 @@ class StateRepository {
         artworkDoc(uid, deviceId).set(mapOf("key" to artwork.key, "image" to Blob.fromBytes(artwork.jpeg)))
     }
 
+    fun publishIcons(uid: String, deviceId: String, icons: Map<String, ByteArray>) {
+        iconsDoc(uid, deviceId).set(mapOf("icons" to icons.mapValues { Blob.fromBytes(it.value) }))
+    }
+
     fun clear(uid: String, deviceId: String) {
         stateDoc(uid, deviceId).delete()
         artworkDoc(uid, deviceId).delete()
+        iconsDoc(uid, deviceId).delete()
     }
 
     fun observe(uid: String, deviceId: String): Flow<DeviceState> =
@@ -54,6 +72,13 @@ class StateRepository {
             val key = doc.getString("key") ?: return@map null
             val image = doc.getBlob("image") ?: return@map null
             Artwork(key, image.toBytes())
+        }
+
+    fun observeIcons(uid: String, deviceId: String): Flow<Map<String, ByteArray>> =
+        iconsDoc(uid, deviceId).snapshots().map { doc ->
+            (doc.get("icons") as? Map<*, *>).orEmpty().entries.mapNotNull { (app, image) ->
+                if (app is String && image is Blob) app to image.toBytes() else null
+            }.toMap()
         }
 
     private fun toState(doc: DocumentSnapshot) = DeviceState(
@@ -70,7 +95,13 @@ class StateRepository {
                     "nowPlaying.updatedAt",
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
                 )?.toDate()?.time,
+                options = toOptions(doc),
             )
+        },
+        apps = (doc.get("apps") as? List<*>).orEmpty().mapNotNull { entry ->
+            val app = entry as? Map<*, *> ?: return@mapNotNull null
+            val packageName = app["app"] as? String ?: return@mapNotNull null
+            MediaApp(packageName, app["label"] as? String ?: packageName, app["isPlaying"] == true)
         },
         artworkKey = doc.getString("nowPlaying.artworkKey"),
         volume = doc.getLong("volume.max")?.let { max ->
@@ -85,5 +116,20 @@ class StateRepository {
         },
         ringing = doc.getBoolean("ringing") ?: false,
         sleepAtMs = doc.getTimestamp("sleepAt")?.toDate()?.time,
+    )
+
+    private fun toOptions(doc: DocumentSnapshot) = PlaybackOptions(
+        canSeek = doc.getBoolean("nowPlaying.options.canSeek") ?: true,
+        canSetSpeed = doc.getBoolean("nowPlaying.options.canSetSpeed") ?: false,
+        shuffle = doc.getBoolean("nowPlaying.options.shuffle"),
+        repeat = RepeatMode.fromWire(doc.getString("nowPlaying.options.repeat")),
+        liked = doc.getBoolean("nowPlaying.options.liked"),
+        custom = (doc.get("nowPlaying.options.custom") as? List<*>).orEmpty().mapNotNull { entry ->
+            val action = entry as? Map<*, *> ?: return@mapNotNull null
+            CustomAction(
+                id = action["id"] as? String ?: return@mapNotNull null,
+                name = action["name"] as? String ?: return@mapNotNull null,
+            )
+        },
     )
 }

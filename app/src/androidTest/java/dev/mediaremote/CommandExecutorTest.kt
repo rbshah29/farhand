@@ -9,15 +9,23 @@ import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.support.v4.media.RatingCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.mediaremote.data.CommandType
+import dev.mediaremote.data.CustomAction
+import dev.mediaremote.data.PlaybackOptions
+import dev.mediaremote.data.RepeatMode
 import dev.mediaremote.executor.CommandException
 import dev.mediaremote.executor.CommandExecutor
 import dev.mediaremote.service.MediaListener
+import dev.mediaremote.service.RemoteService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -99,6 +107,103 @@ class CommandExecutorTest {
         waitFor("paused") { executor.state().nowPlaying?.isPlaying == false }
         executor.execute(CommandType.SEEK, mapOf("seekMs" to 10_000L))
         waitFor("seek") { "seek:20000" in received }
+    }
+
+    @Test fun seekToAPositionStaysInsideTheTrack() = onMain {
+        executor.execute(CommandType.SEEK, mapOf("positionMs" to 42_000L))
+        waitFor("seek") { "seek:42000" in received }
+        executor.execute(CommandType.SEEK, mapOf("positionMs" to 999_000L))
+        waitFor("clamped seek") { "seek:100000" in received }
+    }
+
+    @Test fun toggleSwitchesBetweenPlayAndPause() = onMain {
+        executor.execute(CommandType.TOGGLE, emptyMap())
+        waitFor("playing") { executor.state().nowPlaying?.isPlaying == true }
+        executor.execute(CommandType.TOGGLE, emptyMap())
+        waitFor("paused") { executor.state().nowPlaying?.isPlaying == false }
+    }
+
+    @Test fun optionsTheAppLacksAreNotOffered() = onMain {
+        val options = executor.state().nowPlaying!!.options
+        assertEquals(PlaybackOptions(canSeek = true), options)
+    }
+
+    @Test fun shuffleRepeatSpeedLikeAndCustomButtonsWork() = onMain {
+        val compat = MediaSessionCompat(context, "compat").apply {
+            setRatingType(RatingCompat.RATING_HEART)
+            setCallback(
+                object : MediaSessionCompat.Callback() {
+                    override fun onSetShuffleMode(shuffleMode: Int) = setShuffleMode(shuffleMode)
+                    override fun onSetRepeatMode(repeatMode: Int) = setRepeatMode(repeatMode)
+                    override fun onSetPlaybackSpeed(speed: Float) { received += "speed:$speed" }
+                    override fun onSetRating(rating: RatingCompat) { received += "heart:${rating.hasHeart()}" }
+                    override fun onCustomAction(action: String, extras: Bundle?) { received += "custom:$action" }
+                },
+                Handler(Looper.getMainLooper()),
+            )
+            setPlaybackState(
+                PlaybackStateCompat.Builder()
+                    .setActions(
+                        PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE or PlaybackStateCompat.ACTION_SET_REPEAT_MODE or
+                            PlaybackStateCompat.ACTION_SET_PLAYBACK_SPEED or PlaybackStateCompat.ACTION_SET_RATING,
+                    )
+                    .setState(PlaybackStateCompat.STATE_PLAYING, 0, 1f)
+                    .addCustomAction("save", "Save", android.R.drawable.ic_menu_save)
+                    .build(),
+            )
+            isActive = true
+        }
+        try {
+            fun options() = executor.state().nowPlaying!!.options
+            waitFor("options") { options().custom == listOf(CustomAction("save", "Save")) }
+            assertTrue(options().canSetSpeed)
+            assertEquals(false, options().liked)
+            executor.execute(CommandType.SHUFFLE, mapOf("on" to true))
+            waitFor("shuffle on") { options().shuffle == true }
+            executor.execute(CommandType.REPEAT, mapOf("mode" to "one"))
+            waitFor("repeat one") { options().repeat == RepeatMode.ONE }
+            executor.execute(CommandType.SPEED, mapOf("speed" to 1.5))
+            executor.execute(CommandType.LIKE, mapOf("liked" to true))
+            executor.execute(CommandType.CUSTOM, mapOf("id" to "save"))
+            waitFor("the rest") { received.containsAll(listOf("speed:1.5", "heart:true", "custom:save")) }
+        } finally {
+            compat.release()
+        }
+    }
+
+    @Test fun mediaAppsAreReportedWithNameAndIcon() = onMain {
+        val app = executor.state().apps.single { it.packageName == context.packageName }
+        assertEquals("Farhand", app.label)
+        val icon = executor.icon(app.packageName)!!
+        assertNotNull(BitmapFactory.decodeByteArray(icon, 0, icon.size))
+        val gone = runCatching { executor.execute(CommandType.PLAY, mapOf("app" to "gone.app")) }.exceptionOrNull()
+        assertTrue(gone is CommandException)
+    }
+
+    @Test fun ourOwnRemoteSessionIsIgnored() = onMain {
+        val mirror = MediaSession(context, "mirror").apply {
+            setExtras(RemoteService.MIRROR_EXTRAS)
+            setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, "Mirror").build())
+            setPlaybackState(PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING, 0, 1f).build())
+            isActive = true
+        }
+        try {
+            delay(1_000)
+            assertEquals("Song", executor.state().nowPlaying?.title)
+        } finally {
+            mirror.release()
+        }
+    }
+
+    @Test fun volumeStepsAddUp() = onMain {
+        executor.execute(CommandType.VOLUME, mapOf("level" to 3L))
+        waitFor("volume 3") { executor.state().volume?.level == 3 }
+        repeat(2) { executor.execute(CommandType.VOLUME, mapOf("steps" to 1L)) }
+        waitFor("volume 5") { executor.state().volume?.level == 5 }
+        executor.execute(CommandType.MUTE, mapOf("muted" to true))
+        waitFor("muted") { executor.state().volume?.muted == true }
+        executor.execute(CommandType.VOLUME, mapOf("steps" to 1L))
+        waitFor("volume 6, unmuted") { executor.state().volume!!.let { !it.muted && it.level == 6 } }
     }
 
     @Test fun artworkIsEncodedAndMatchesTheTrack() = onMain {
