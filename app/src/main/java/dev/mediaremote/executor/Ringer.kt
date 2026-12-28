@@ -20,14 +20,23 @@ class Ringer(
     private val onChanged: () -> Unit,
 ) {
     private val audio = context.getSystemService(AudioManager::class.java)
+    private val torch = Torch(context, scope)
     private var stopSound: (() -> Unit)? = null
     private var previousVolume = 0
     private var timeout: Job? = null
 
     val isRinging: Boolean get() = stopSound != null
+    val canFlash: Boolean get() = torch.available
+    var message = ""
+        private set
 
-    fun start() {
-        if (isRinging) return
+    fun start(flash: Boolean, text: String) {
+        message = text.trim().take(MAX_MESSAGE_LENGTH)
+        if (flash) torch.start() else torch.stop()
+        if (isRinging) {
+            onChanged()
+            return
+        }
         previousVolume = audio.getStreamVolume(AudioManager.STREAM_ALARM)
         setAlarmVolume(audio.getStreamMaxVolume(AudioManager.STREAM_ALARM))
         stopSound = playRingtone() ?: playTone()
@@ -42,6 +51,8 @@ class Ringer(
         val silence = stopSound ?: return
         stopSound = null
         timeout?.cancel()
+        torch.stop()
+        message = ""
         silence()
         setAlarmVolume(previousVolume)
         onChanged()
@@ -93,5 +104,6 @@ class Ringer(
     private companion object {
         const val TAG = "Ringer"
         const val RING_MS = 60_000L
+        const val MAX_MESSAGE_LENGTH = 120
     }
 }

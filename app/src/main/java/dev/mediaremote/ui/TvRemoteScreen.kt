@@ -2,27 +2,23 @@ package dev.mediaremote.ui
 
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -31,10 +27,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -58,7 +59,7 @@ fun TvRemoteScreen(tvs: TvRepository, tvId: String, onBack: () -> Unit) {
     val tv = paired?.firstOrNull { it.id == tvId }
     val scope = rememberCoroutineScope()
     if (tv == null) {
-        ScreenHeader("TV", onBack)
+        Screen("TV", onBack) {}
         return
     }
 
@@ -107,90 +108,104 @@ internal fun TvRemoteContent(
     onOpenApp: (TvApp) -> Unit,
 ) {
     val connected = state.status == TvLinkStatus.CONNECTED
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    var options by rememberSaveable { mutableStateOf(false) }
+    Screen(
+        title = tv.name,
+        onBack = onBack,
+        subtitle = { StatusLine(statusLabel(state), statusColor(state)) },
+        actions = {
+            KeyButton(R.drawable.ic_power, "Power", connected) { onKey(TvKey.POWER) }
+            GlassButton(R.drawable.ic_more, "Options") { options = true }
+        },
     ) {
-        Column(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { ScreenHeader(tv.name, onBack) }
-                RenameButton(tv.name, onRename)
-            }
-            Text(statusLabel(state), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
         state.problem?.let {
-            Text(it.message, color = MaterialTheme.colorScheme.error, modifier = Modifier.fillMaxWidth())
-            OutlinedButton(onClick = onRetry) { Text("Try again") }
-        }
-
-        KeyButton(R.drawable.ic_power, "Power", connected) { onKey(TvKey.POWER) }
-        DirectionPad(connected, onKey)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            KeyButton(R.drawable.ic_back, "Back on TV", connected) { onKey(TvKey.BACK) }
-            KeyButton(R.drawable.ic_home, "Home", connected) { onKey(TvKey.HOME) }
-            KeyButton(R.drawable.ic_play, "Play or pause", connected) { onKey(TvKey.PLAY_PAUSE) }
-        }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            KeyButton(R.drawable.ic_volume_off, if (state.volume?.muted == true) "Unmute" else "Mute", connected) {
-                onKey(TvKey.MUTE)
+            GlassPanel {
+                Problem(it.message)
+                OutlinedButton(onClick = onRetry) { Text("Try again") }
             }
-            OutlinedButton(onClick = { onKey(TvKey.VOLUME_DOWN) }, enabled = connected) { Text("Vol −") }
-            OutlinedButton(onClick = { onKey(TvKey.VOLUME_UP) }, enabled = connected) { Text("Vol +") }
+        }
+        DirectionPad(connected, Modifier.align(Alignment.CenterHorizontally), onKey)
+        GlassPanel {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                KeyButton(R.drawable.ic_back, "Back on TV", connected) { onKey(TvKey.BACK) }
+                KeyButton(R.drawable.ic_home, "Home", connected) { onKey(TvKey.HOME) }
+                KeyButton(R.drawable.ic_play, "Play or pause", connected) { onKey(TvKey.PLAY_PAUSE) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                KeyButton(R.drawable.ic_remove, "Volume down", connected) { onKey(TvKey.VOLUME_DOWN) }
+                KeyButton(R.drawable.ic_volume_off, if (state.volume?.muted == true) "Unmute" else "Mute", connected) {
+                    onKey(TvKey.MUTE)
+                }
+                KeyButton(R.drawable.ic_add, "Volume up", connected) { onKey(TvKey.VOLUME_UP) }
+            }
         }
         if (state.canOpenApps) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.one)) {
                 TvApp.entries.forEach { app ->
                     AssistChip(onClick = { onOpenApp(app) }, enabled = connected, label = { Text(app.label) })
                 }
             }
         }
         if (state.canType) TextEntry(connected, onText, onKey)
+    }
+    if (!options) return
+    Sheet("Options", onClose = { options = false }) {
+        RenameButton(tv.name, onRename)
         ForgetButton(tv.name, onForget)
     }
 }
 
+@Composable
+private fun statusColor(state: TvState): Color = when (state.status) {
+    TvLinkStatus.CONNECTED -> MaterialTheme.colorScheme.primary
+    TvLinkStatus.CONNECTING -> MaterialTheme.colorScheme.tertiary
+    TvLinkStatus.FAILED -> MaterialTheme.colorScheme.outline
+}
+
 private fun statusLabel(state: TvState): String {
     val volume = state.volume?.takeIf { it.max > 0 }?.let {
-        if (it.muted) " · Muted" else " · Volume ${it.level} of ${it.max}"
+        if (it.muted) " · Muted" else " · Volume ${it.level}"
     }.orEmpty()
-    return "Same Wi-Fi only · " + when (state.status) {
+    return when (state.status) {
         TvLinkStatus.CONNECTING -> "Connecting…"
         TvLinkStatus.FAILED -> "Not connected"
-        TvLinkStatus.CONNECTED -> (if (state.on) "Connected" else "Connected, TV is in standby") + volume
+        TvLinkStatus.CONNECTED -> (if (state.on) "Connected" else "Standby") + volume
     }
 }
 
 @Composable
-private fun DirectionPad(enabled: Boolean, onKey: (TvKey) -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        KeyButton(R.drawable.ic_up, "Up", enabled) { onKey(TvKey.UP) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            KeyButton(R.drawable.ic_left, "Left", enabled) { onKey(TvKey.LEFT) }
-            FilledIconButton(onClick = { onKey(TvKey.OK) }, enabled = enabled, modifier = Modifier.size(80.dp)) {
-                Text("OK", style = MaterialTheme.typography.titleLarge)
-            }
-            KeyButton(R.drawable.ic_right, "Right", enabled) { onKey(TvKey.RIGHT) }
+private fun DirectionPad(enabled: Boolean, modifier: Modifier, onKey: (TvKey) -> Unit) =
+    Box(modifier.size(288.dp).glass(CircleShape), contentAlignment = Alignment.Center) {
+        PadKey(R.drawable.ic_up, "Up", enabled, Alignment.TopCenter) { onKey(TvKey.UP) }
+        PadKey(R.drawable.ic_left, "Left", enabled, Alignment.CenterStart) { onKey(TvKey.LEFT) }
+        FilledIconButton(onClick = { onKey(TvKey.OK) }, enabled = enabled, modifier = Modifier.size(96.dp)) {
+            Text("OK", style = MaterialTheme.typography.titleLarge)
         }
-        KeyButton(R.drawable.ic_down, "Down", enabled) { onKey(TvKey.DOWN) }
+        PadKey(R.drawable.ic_right, "Right", enabled, Alignment.CenterEnd) { onKey(TvKey.RIGHT) }
+        PadKey(R.drawable.ic_down, "Down", enabled, Alignment.BottomCenter) { onKey(TvKey.DOWN) }
     }
-}
 
 @Composable
-private fun KeyButton(@DrawableRes icon: Int, label: String, enabled: Boolean, onClick: () -> Unit) {
-    FilledTonalIconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(64.dp)) {
-        Icon(painterResource(icon), contentDescription = label, modifier = Modifier.size(32.dp))
-    }
-}
+private fun BoxScope.PadKey(
+    @DrawableRes icon: Int,
+    label: String,
+    enabled: Boolean,
+    side: Alignment,
+    onClick: () -> Unit,
+) = Box(
+    Modifier.align(side).size(96.dp).clip(CircleShape).alpha(if (enabled) 1f else 0.4f)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+    contentAlignment = Alignment.Center,
+) { Icon(painterResource(icon), contentDescription = label, modifier = Modifier.size(Space.four)) }
+
+@Composable
+private fun KeyButton(@DrawableRes icon: Int, label: String, enabled: Boolean, onClick: () -> Unit) =
+    GlassButton(icon, label, enabled = enabled, onClick = onClick)
 
 @Composable
 private fun TextEntry(enabled: Boolean, onText: (String) -> Unit, onKey: (TvKey) -> Unit) {
     var text by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.one)) {
         OutlinedTextField(
             value = text,
             onValueChange = { text = it },
@@ -199,7 +214,7 @@ private fun TextEntry(enabled: Boolean, onText: (String) -> Unit, onKey: (TvKey)
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.one)) {
             OutlinedButton(
                 onClick = {
                     onText(text)
@@ -216,20 +231,13 @@ private fun TextEntry(enabled: Boolean, onText: (String) -> Unit, onKey: (TvKey)
 @Composable
 private fun ForgetButton(name: String, onForget: () -> Unit) {
     var asking by remember { mutableStateOf(false) }
-    TextButton(onClick = { asking = true }) { Text("Forget this TV") }
+    GlassRow(R.drawable.ic_delete, "Forget this TV", null) { asking = true }
     if (!asking) return
-    AlertDialog(
-        onDismissRequest = { asking = false },
-        title = { Text("Forget $name?") },
-        text = { Text("You'll need a new code from the TV to pair again.") },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    asking = false
-                    onForget()
-                },
-            ) { Text("Forget") }
-        },
-        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+    Confirm(
+        title = "Forget $name?",
+        body = "You'll need a new code from the TV to pair again.",
+        action = "Forget",
+        onDismiss = { asking = false },
+        onConfirm = onForget,
     )
 }

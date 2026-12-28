@@ -17,7 +17,13 @@ enum class CommandType(val wire: String) {
     MUTE("mute"),
     RING("ring"),
     STOP_RING("stop_ring"),
-    SLEEP_TIMER("sleep_timer");
+    SLEEP_TIMER("sleep_timer"),
+    OPEN_LINK("open_link"),
+    SPEAK("speak"),
+    ALARM_VOLUME("alarm_volume"),
+    RINGER_MODE("ringer_mode"),
+    HOLD("hold"),
+    RELEASE("release");
 
     companion object {
         fun fromWire(value: String?): CommandType? = entries.firstOrNull { it.wire == value }
@@ -94,6 +100,18 @@ data class MediaApp(val packageName: String, val label: String, val isPlaying: B
 
 data class Volume(val level: Int, val max: Int, val muted: Boolean)
 
+enum class RingerMode(val wire: String, val label: String) {
+    RING("ring", "Ring"),
+    VIBRATE("vibrate", "Vibrate"),
+    SILENT("silent", "Silent");
+
+    companion object {
+        fun fromWire(value: String?): RingerMode? = entries.firstOrNull { it.wire == value }
+    }
+}
+
+data class Sound(val alarm: Volume, val mode: RingerMode, val canVibrate: Boolean)
+
 data class Battery(val percent: Int, val charging: Boolean)
 
 data class DeviceState(
@@ -104,6 +122,9 @@ data class DeviceState(
     val battery: Battery? = null,
     val ringing: Boolean = false,
     val sleepAtMs: Long? = null,
+    val sleepAtTrackEnd: Boolean = false,
+    val sound: Sound? = null,
+    val canFlash: Boolean = false,
 )
 
 class Artwork(val key: String, val jpeg: ByteArray)

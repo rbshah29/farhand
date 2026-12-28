@@ -1,15 +1,8 @@
 package dev.mediaremote.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -25,8 +18,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.mediaremote.R
 import dev.mediaremote.tv.PAIRING_CODE_LENGTH
 import dev.mediaremote.tv.PendingPairing
 import dev.mediaremote.tv.TvException
@@ -34,6 +27,8 @@ import dev.mediaremote.tv.TvProblem
 import dev.mediaremote.tv.TvRepository
 import dev.mediaremote.tv.parseIpv4
 import kotlinx.coroutines.launch
+
+private const val HERO_SHARE = 0.32f
 
 @Composable
 fun AddTvScreen(tvs: TvRepository, onPaired: (String) -> Unit, onBack: () -> Unit) {
@@ -62,11 +57,7 @@ fun AddTvScreen(tvs: TvRepository, onPaired: (String) -> Unit, onBack: () -> Uni
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        ScreenHeader("Add a TV", onBack)
+    Screen("Add a TV", onBack, hero = { IconHero(R.drawable.ic_tv, heroHeight(HERO_SHARE)) }) {
         val current = pairing
         if (current == null) {
             ChooseTv(tvs, busy) { host, name -> attempt { pairing = tvs.startPairing(host, name) } }
@@ -75,7 +66,7 @@ fun AddTvScreen(tvs: TvRepository, onPaired: (String) -> Unit, onBack: () -> Uni
                 attempt { onPaired(current.finish(code).id) }
             }
         }
-        problem?.let { Text(it.message, color = MaterialTheme.colorScheme.error) }
+        problem?.let { Problem(it.message) }
     }
 }
 
@@ -83,21 +74,16 @@ fun AddTvScreen(tvs: TvRepository, onPaired: (String) -> Unit, onBack: () -> Uni
 private fun ChooseTv(tvs: TvRepository, busy: Boolean, onChoose: (host: String, name: String?) -> Unit) {
     val found by remember { tvs.network.discover() }.collectAsStateWithLifecycle(initialValue = emptyList())
     var address by rememberSaveable { mutableStateOf("") }
-    Text("Works with Android TV and Google TV. Turn the TV on and connect this phone to the same Wi-Fi.")
-    if (found.isEmpty()) Text("Looking for TVs…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(if (found.isEmpty()) "Looking for TVs…" else "Choose your TV", style = MaterialTheme.typography.headlineSmall)
+    Note("Android TV and Google TV. Turn it on and use the same Wi-Fi.")
     found.forEach { tv ->
-        Card(onClick = { onChoose(tv.host, tv.name) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(tv.name, style = MaterialTheme.typography.titleMedium)
-                Text(tv.host, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+        GlassRow(R.drawable.ic_tv, tv.name, tv.host, enabled = !busy) { onChoose(tv.host, tv.name) }
     }
     OutlinedTextField(
         value = address,
         onValueChange = { address = it },
         label = { Text("TV's IP address") },
-        supportingText = { Text("If the TV isn't listed, find this in its network settings") },
+        supportingText = { Text("Not listed? It's in the TV's network settings") },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         modifier = Modifier.fillMaxWidth(),
@@ -110,7 +96,7 @@ private fun ChooseTv(tvs: TvRepository, busy: Boolean, onChoose: (host: String, 
 @Composable
 private fun EnterCode(name: String, busy: Boolean, onCancel: () -> Unit, onSubmit: (String) -> Unit) {
     var code by remember { mutableStateOf("") }
-    Text("Enter the code shown on $name.")
+    Text("Enter the code on $name", style = MaterialTheme.typography.headlineSmall)
     OutlinedTextField(
         value = code,
         onValueChange = { text ->

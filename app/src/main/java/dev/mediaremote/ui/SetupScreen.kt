@@ -12,14 +12,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -33,11 +30,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.mediaremote.App
+import dev.mediaremote.R
 import dev.mediaremote.service.CommandService
 import dev.mediaremote.util.Permissions
 import kotlinx.coroutines.flow.catch
@@ -64,6 +62,7 @@ fun SetupScreen(app: App, uid: String, onBack: () -> Unit) {
     }
     val canNotify = remember(resumes) { Permissions.canPostNotifications(context) }
     val hasAccess = remember(resumes) { Permissions.hasNotificationAccess(context) }
+    val fullScreen = remember(resumes) { Permissions.canShowFullScreen(context) }
     val batteryExempt = remember(resumes) { Permissions.isBatteryExempt(context) }
 
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -71,22 +70,32 @@ fun SetupScreen(app: App, uid: String, onBack: () -> Unit) {
         if (!granted) context.open(Permissions.appNotificationSettingsIntent(context))
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        ScreenHeader("Set up this device", onBack)
-        thisDevice?.let { device ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Name: ${device.name}", Modifier.weight(1f))
-                RenameButton(device.name) { app.devices.rename(uid, device.id, it) }
+    Screen("Remote control", onBack) {
+        thisDevice?.let { device -> RenameButton(device.name) { app.devices.rename(uid, device.id, it) } }
+        val canEnable = hasAccess || controllable
+        GlassPanel {
+            ToggleRow(
+                title = "Allow control of this device",
+                body = if (canEnable) null else "Allow media access below first",
+                checked = controllable,
+                enabled = canEnable,
+            ) { enabled ->
+                scope.launch {
+                    app.settings.setControllable(enabled)
+                    if (enabled) CommandService.startIfEnabled(app) else CommandService.stop(context, uid)
+                }
             }
+            ToggleRow(
+                title = "Stay reachable while asleep",
+                body = "Uses more battery",
+                checked = stayAwake,
+                enabled = controllable,
+            ) { enabled -> scope.launch { app.settings.setStayAwake(enabled) } }
         }
-        Text("Only needed on devices you want to control. A device used just as the remote can skip this.")
-
+        SectionLabel("Permissions")
         Step(
             title = "Notifications",
-            body = "Shows an ongoing notification whenever this device can be controlled.",
+            body = "Shows when this device can be controlled.",
             done = canNotify,
         ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -96,8 +105,8 @@ fun SetupScreen(app: App, uid: String, onBack: () -> Unit) {
             }
         }
         Step(
-            title = "Notification access",
-            body = "Android requires this to control media in other apps. This app does not read your notifications.",
+            title = "Media access",
+            body = "Android calls this notification access. Farhand does not read your notifications.",
             done = hasAccess,
             extra = {
                 if (!hasAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -112,28 +121,17 @@ fun SetupScreen(app: App, uid: String, onBack: () -> Unit) {
         ) { context.open(Permissions.notificationAccessIntent(context)) }
         Step(
             title = "Battery",
-            body = "Lets this device answer while its screen is off. Without it, Android cuts it off after a while.",
+            body = "Keeps this device answering while its screen is off.",
             done = batteryExempt,
         ) { context.open(Permissions.batteryExemptionIntent(context)) }
-
-        val canEnable = hasAccess || controllable
-        ToggleRow(
-            title = "Allow control of this device",
-            body = if (canEnable) null else "Grant notification access first",
-            checked = controllable,
-            enabled = canEnable,
-        ) { enabled ->
-            scope.launch {
-                app.settings.setControllable(enabled)
-                if (enabled) CommandService.startIfEnabled(app) else CommandService.stop(context, uid)
-            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            Step(
+                title = "Full-screen message",
+                body = "Optional. Shows Find messages over the lock screen.",
+                done = fullScreen,
+            ) { context.open(Permissions.fullScreenIntent(context)) }
         }
-        ToggleRow(
-            title = "Stay reachable while asleep",
-            body = "Uses more battery. When off, commands may be missed once the screen has been off for a while.",
-            checked = stayAwake,
-            enabled = controllable,
-        ) { enabled -> scope.launch { app.settings.setStayAwake(enabled) } }
+
     }
 }
 
@@ -148,13 +146,19 @@ internal fun ToggleRow(
     Row(
         Modifier.fillMaxWidth()
             .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
-            .padding(vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(vertical = Space.half),
+        horizontalArrangement = Arrangement.spacedBy(Space.two),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            if (body != null) Text(body, style = MaterialTheme.typography.bodySmall)
+            if (body != null) {
+                Text(
+                    body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
@@ -168,17 +172,29 @@ private fun Step(
     extra: @Composable () -> Unit = {},
     onGrant: () -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(body, style = MaterialTheme.typography.bodyMedium)
-            extra()
+    GlassPanel {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.two), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                if (!done) {
+                    Text(
+                        body,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             if (done) {
-                Text("Granted", color = MaterialTheme.colorScheme.primary)
+                Icon(
+                    painterResource(R.drawable.ic_check),
+                    contentDescription = "Allowed",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
             } else {
-                Button(onClick = onGrant) { Text("Grant") }
+                Button(onClick = onGrant) { Text("Allow") }
             }
         }
+        extra()
     }
 }
 

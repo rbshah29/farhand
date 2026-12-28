@@ -64,6 +64,7 @@ class CommandRepository {
             mapOf(
                 "status" to (if (error == null) CommandStatus.DONE else CommandStatus.FAILED).wire,
                 "error" to error,
+                "payload" to emptyMap<String, Any>(),
                 "executedAt" to FieldValue.serverTimestamp(),
             ),
         )

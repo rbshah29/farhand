@@ -1,5 +1,6 @@
 package dev.mediaremote
 
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
@@ -9,6 +10,7 @@ import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -22,6 +24,7 @@ import dev.mediaremote.data.CommandType
 import dev.mediaremote.data.CustomAction
 import dev.mediaremote.data.PlaybackOptions
 import dev.mediaremote.data.RepeatMode
+import dev.mediaremote.data.RingerMode
 import dev.mediaremote.executor.CommandException
 import dev.mediaremote.executor.CommandExecutor
 import dev.mediaremote.service.MediaListener
@@ -256,17 +259,83 @@ class CommandExecutorTest {
         assertNull(executor.state().sleepAtMs)
     }
 
+    @Test fun sleepTimerCanWaitForTheTrackToEnd() = onMain {
+        executor.execute(CommandType.PLAY, emptyMap())
+        waitFor("playing") { executor.state().nowPlaying?.isPlaying == true }
+        executor.execute(CommandType.SLEEP_TIMER, mapOf("trackEnd" to true))
+        val state = executor.state()
+        assertTrue(state.sleepAtTrackEnd)
+        assertTrue(state.sleepAtMs!! - System.currentTimeMillis() in 80_000..90_000)
+        setState(PlaybackState.STATE_PLAYING, "near the end", positionMs = 97_000)
+        waitFor("paused at the end") { executor.state().nowPlaying?.isPlaying == false }
+        assertFalse(executor.state().sleepAtTrackEnd)
+    }
+
+    @Test fun fadingLowersTheVolumeThenRestoresIt() = onMain {
+        executor.execute(CommandType.VOLUME, mapOf("level" to 10L))
+        waitFor("volume 10") { audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 10 }
+        setState(PlaybackState.STATE_PLAYING, "last seconds", positionMs = 92_000)
+        waitFor("playing") { executor.state().nowPlaying?.isPlaying == true }
+        executor.execute(CommandType.SLEEP_TIMER, mapOf("trackEnd" to true, "fade" to true))
+        waitFor("faded") { audio.getStreamVolume(AudioManager.STREAM_MUSIC) in 1..2 }
+        waitFor("paused") { executor.state().nowPlaying?.isPlaying == false }
+        waitFor("volume restored") { audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 10 }
+    }
+
+    @Test fun holdPausesAndReleaseResumes() = onMain {
+        executor.execute(CommandType.PLAY, emptyMap())
+        waitFor("playing") { executor.state().nowPlaying?.isPlaying == true }
+        executor.execute(CommandType.HOLD, emptyMap())
+        waitFor("held") { executor.state().nowPlaying?.isPlaying == false }
+        executor.execute(CommandType.RELEASE, emptyMap())
+        waitFor("resumed") { executor.state().nowPlaying?.isPlaying == true }
+    }
+
+    @Test fun alarmVolumeAndSoundModeCanBeChanged() = onMain {
+        val before = executor.state().sound!!.mode
+        try {
+            executor.execute(CommandType.ALARM_VOLUME, mapOf("level" to 3L))
+            waitFor("alarm 3") { executor.state().sound!!.alarm.level == 3 }
+            for (mode in listOf(RingerMode.SILENT, RingerMode.RING)) {
+                executor.execute(CommandType.RINGER_MODE, mapOf("mode" to mode.wire))
+                waitFor(mode.wire) { executor.state().sound!!.mode == mode }
+            }
+        } finally {
+            executor.execute(CommandType.RINGER_MODE, mapOf("mode" to before.wire))
+        }
+    }
+
+    @Test fun onlyWebLinksAreOffered() = onMain {
+        withContext(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT >= 33) shell("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
+        }
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val link = "https://example.com/video"
+        executor.execute(CommandType.OPEN_LINK, mapOf("link" to link, "title" to "A video"))
+        waitFor("link notification") { manager.activeNotifications.any { it.tag == link } }
+        manager.cancelAll()
+        val error = runCatching { executor.execute(CommandType.OPEN_LINK, mapOf("link" to "file:///sdcard/a")) }
+        assertTrue(error.exceptionOrNull() is CommandException)
+    }
+
+    @Test fun speakingNeedsAnAudibleVolume() = onMain {
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+        waitFor("volume 0") { audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0 }
+        val error = runCatching { executor.execute(CommandType.SPEAK, mapOf("text" to "Hello")) }.exceptionOrNull()
+        assertTrue(error is CommandException)
+    }
+
     @Test fun missingValuesAreRejected() = onMain {
         val error = runCatching { executor.execute(CommandType.VOLUME, emptyMap()) }.exceptionOrNull()
         assertTrue(error is CommandException)
     }
 
-    private fun setState(state: Int, event: String) {
+    private fun setState(state: Int, event: String, positionMs: Long = 10_000) {
         received += event
         session.setPlaybackState(
             PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_SEEK_TO)
-                .setState(state, 10_000, 1f)
+                .setState(state, positionMs, 1f)
                 .build(),
         )
     }

@@ -7,11 +7,18 @@ Android 10+, no root.
 - Play / pause / next / previous, with title, album art and a draggable seek bar
 - Pick which media app to control when several are open
 - Speed, shuffle, repeat, like and the app's own buttons, where the media app offers them to other apps
-- Volume and mute (the volume keys work while a remote is open), battery level, sleep timer
+- Volume and mute (the volume keys work while a remote is open), battery level
+- Sleep timer that can fade out, or wait for the current video or song to end
+- Send a web link to another device from the Share menu
+- Say a typed message out loud on the other device
+- Alarm volume, and ring, vibrate or silent
+- Pause the other device during phone calls and resume it afterwards
 - Player in the notification shade and on the lock screen, home screen widget, Quick Settings tile
 - Rename devices
 - Remote for Android TV and Google TV on the same Wi-Fi
-- Find device: rings at full alarm volume for up to a minute, even on silent
+- Use a device as a nanny or security camera, with live video, sound, recording and movement alerts
+- Find device: rings at full alarm volume for up to a minute, even on silent, with an optional message and
+  blinking flashlight
 
 ## Firebase setup (once)
 
@@ -31,7 +38,7 @@ Android 10+, no root.
     adb devices
     adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk
 
-On each device you want to control, open **Set up this device**, grant the permissions, and turn on
+On each device you want to control, open **Remote control**, grant the permissions, and turn on
 **Allow control of this device**.
 
 ## TV remote
@@ -65,6 +72,39 @@ ports through the emulator, then pair with `10.0.2.2` from a phone emulator, or 
 The `reverse` lines are only for a USB phone. The protocol follows
 [androidtvremote2](https://github.com/tronikos/androidtvremote2) (Apache 2.0); no code was copied.
 
+## Camera
+
+1. On the device that films, open Farhand once and allow the camera, microphone and black screen when asked. Keep it
+   plugged in. **Remote start** is on by default; turn it off under **Camera** if you don't want it.
+2. On the device that watches, open the camera device. The **Camera** section is below the media controls. Tap **Turn on
+   camera**.
+3. For alerts, turn on **Movement alerts** there, and allow running in the background.
+
+**Record** saves video on the camera device in `Movies/Farhand`, whether or not anyone is watching. It is split into
+10-minute files, about 0.7 GB an hour. The oldest are deleted after 10 GB, or when less than 2 GB of storage is free.
+
+The camera films with the screen off. Sound, front camera and black screen can be switched from the watching
+device. **Black screen** keeps the display on but black, for devices that need to stay awake, and needs **Allow black
+screen** once on the camera device. Touching the screen ends it.
+
+Limits:
+
+- Android blocks apps from starting the camera in the background, so Farhand waits on standby with a notification and
+  the camera off. After a restart, open Farhand once on that device to put it back on standby. If Android stops the
+  app, for example while updating Google Play services, it normally returns to standby by itself. If Android refuses,
+  a notification there asks you to open Farhand.
+- Android shows a green dot while the camera is in use. Farhand does not hide it.
+- An alert says that something moved, but has no picture.
+- Alerts come at most once a minute. The watching phone is also told when the camera is turned off or lost for three minutes.
+- Video goes directly between the devices, so some mobile networks and strict firewalls block it. A TURN relay server
+  would fix that, but none is set up.
+- Don't rely on it as the only way to keep a child or a home safe.
+
+Video and sound use WebRTC, which always encrypts them. Firestore only carries the connection details, including the
+devices' IP addresses, and they are deleted when watching ends. A Google STUN server tells each device its public address.
+The library is [webrtc-sdk/android](https://github.com/webrtc-sdk/android), because Google no longer publishes its own
+builds; it adds roughly 12 MB per processor type.
+
 ## How it works
 
 - The controller writes to `users/{uid}/devices/{id}/commands`. `CommandService` on the target listens,
@@ -80,6 +120,11 @@ The `reverse` lines are only for a USB phone. The protocol follows
   otherwise it updates after a tap and about every 30 minutes.
 - A device keeps its entry when the app is reinstalled, unless the build is signed with a different key. Each
   device clears its own old random-ID entries; offline ones can also be removed from the device list.
+- A sent link shows a notification that opens it when tapped, because Android stops apps from opening things in the
+  background. Links and messages pass through Firestore; the target clears them once it has handled the command.
+- **Pause it while I'm on a call** needs the Phone permission on the phone taking the call. Android wakes the app when
+  the call starts, so nothing runs in between. Calls in apps such as WhatsApp are not detected.
+- "When this ends" follows what the media app reports, so an advert that replaces the title can end it early.
 - Install the same version on every device. Older versions reject commands they don't know.
 - Commands are sent in a transaction, so they fail when the controller is offline instead of being queued.
   The target also skips commands older than 60 seconds.

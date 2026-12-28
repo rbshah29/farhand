@@ -6,6 +6,7 @@ import dev.mediaremote.data.Artwork
 import dev.mediaremote.data.CommandType
 import dev.mediaremote.data.DeviceState
 import dev.mediaremote.data.NowPlaying
+import dev.mediaremote.data.RingerMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 
@@ -16,12 +17,17 @@ class CommandExecutor(context: Context, scope: CoroutineScope, onChanged: () -> 
     private val volume = VolumeController(context, onChanged)
     private val battery = BatteryMonitor(context, onChanged)
     private val ringer = Ringer(context, scope, onChanged)
-    private val sleepTimer = SleepTimer(scope, onChanged) { sessions.pauseAll() }
+    private val sleepTimer = SleepTimer(
+        scope, Fader({ volume.current().level }, volume::setLevel), onChanged,
+    ) { sessions.pauseAll() }
+    private val speaker = Speaker(context)
+    private val links = Links(context)
 
     private var artwork: Artwork? = null
     private var artworkTrack: String? = null
 
     val isRinging: Boolean get() = ringer.isRinging
+    val ringMessage: String get() = ringer.message
 
     fun start() {
         sessions.start()
@@ -31,6 +37,7 @@ class CommandExecutor(context: Context, scope: CoroutineScope, onChanged: () -> 
 
     fun stop() {
         ringer.stop()
+        speaker.stop()
         sleepTimer.cancel()
         sessions.stop()
         volume.stop()
@@ -39,19 +46,39 @@ class CommandExecutor(context: Context, scope: CoroutineScope, onChanged: () -> 
 
     fun stopRinging() = ringer.stop()
 
-    fun execute(type: CommandType, payload: Map<String, Any?>) {
+    suspend fun execute(type: CommandType, payload: Map<String, Any?>) {
         when (type) {
             CommandType.VOLUME ->
                 if ("steps" in payload) volume.step(payload.int("steps")) else volume.setLevel(payload.int("level"))
             CommandType.MUTE -> volume.setMuted(
                 payload["muted"] as? Boolean ?: throw CommandException("Mute needs a muted value"),
             )
-            CommandType.RING -> ringer.start()
+            CommandType.RING -> ringer.start(
+                flash = payload["flash"] == true,
+                text = payload["message"] as? String ?: "",
+            )
             CommandType.STOP_RING -> ringer.stop()
             CommandType.SLEEP_TIMER -> {
-                val minutes = payload.int("minutes")
-                if (minutes > 0) sleepTimer.start(minutes.coerceAtMost(MAX_SLEEP_MINUTES)) else sleepTimer.cancel()
+                val fade = payload["fade"] == true && volume.adjustable
+                if (payload["trackEnd"] == true) {
+                    sleepTimer.startUntilTrackEnds(fade, sessions.untilTrackEnds(payload["app"] as? String))
+                } else {
+                    val minutes = payload.int("minutes")
+                    if (minutes > 0) {
+                        sleepTimer.start(minutes.coerceAtMost(MAX_SLEEP_MINUTES), fade)
+                    } else {
+                        sleepTimer.cancel()
+                    }
+                }
             }
+            CommandType.OPEN_LINK -> links.offer(payload.text("link"), payload["title"] as? String)
+            CommandType.SPEAK -> speaker.say(payload.text("text"))
+            CommandType.ALARM_VOLUME -> volume.setAlarmLevel(payload.int("level"))
+            CommandType.RINGER_MODE -> volume.setRingerMode(
+                RingerMode.fromWire(payload["mode"] as? String) ?: throw CommandException("Unknown sound mode"),
+            )
+            CommandType.HOLD -> sessions.holdAll()
+            CommandType.RELEASE -> sessions.releaseHeld()
             else -> sessions.run(type, payload)
         }
     }
@@ -86,10 +113,16 @@ class CommandExecutor(context: Context, scope: CoroutineScope, onChanged: () -> 
             battery = battery.current,
             ringing = ringer.isRinging,
             sleepAtMs = sleepTimer.endsAtMs,
+            sleepAtTrackEnd = sleepTimer.untilTrackEnds,
+            sound = volume.sound(),
+            canFlash = ringer.canFlash,
         )
     }
 
     private fun NowPlaying.trackId() = "$app|$title|$artist"
+
+    private fun Map<String, Any?>.text(key: String): String =
+        this[key] as? String ?: throw CommandException("The command is missing $key")
 
     private fun Map<String, Any?>.int(key: String): Int =
         (this[key] as? Number)?.toInt() ?: throw CommandException("The command is missing $key")

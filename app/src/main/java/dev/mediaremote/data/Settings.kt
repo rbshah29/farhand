@@ -6,6 +6,7 @@ import android.provider.Settings.Secure
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -20,6 +21,14 @@ class Settings(private val context: Context) {
     private val previousIdKey = stringPreferencesKey("previous_device_id")
     private val controllableKey = booleanPreferencesKey("controllable")
     private val stayAwakeKey = booleanPreferencesKey("stay_awake")
+    private val fadeSleepTimerKey = booleanPreferencesKey("fade_sleep_timer")
+    private val callDeviceKey = stringPreferencesKey("call_device")
+    private val heldDeviceKey = stringPreferencesKey("held_device")
+    private val cameraSoundKey = booleanPreferencesKey("camera_sound")
+    private val cameraRemoteKey = booleanPreferencesKey("camera_remote")
+    private val cameraAskedKey = booleanPreferencesKey("camera_asked")
+    private val cameraFrontKey = booleanPreferencesKey("camera_front")
+    private val watchedCamerasKey = stringSetPreferencesKey("watched_cameras")
     private val remoteDeviceKey = stringPreferencesKey("remote_device")
     private val remoteNotificationKey = booleanPreferencesKey("remote_notification")
 
@@ -45,6 +54,69 @@ class Settings(private val context: Context) {
 
     suspend fun setRemoteNotification(value: Boolean) {
         context.store.edit { it[remoteNotificationKey] = value }
+    }
+
+    val fadeSleepTimer: Flow<Boolean> = context.store.data.map { it[fadeSleepTimerKey] ?: true }
+
+    suspend fun setFadeSleepTimer(value: Boolean) {
+        context.store.edit { it[fadeSleepTimerKey] = value }
+    }
+
+    val callDevice: Flow<String?> = context.store.data.map { it[callDeviceKey] }
+
+    suspend fun setCallDevice(value: String?) {
+        context.store.edit { if (value == null) it.remove(callDeviceKey) else it[callDeviceKey] = value }
+    }
+
+    val heldDevice: Flow<String?> = context.store.data.map { it[heldDeviceKey] }
+
+    suspend fun setHeldDevice(value: String?) {
+        context.store.edit { if (value == null) it.remove(heldDeviceKey) else it[heldDeviceKey] = value }
+    }
+
+    val cameraSound: Flow<Boolean> = context.store.data.map { it[cameraSoundKey] ?: true }
+
+    suspend fun setCameraSound(value: Boolean) {
+        context.store.edit { it[cameraSoundKey] = value }
+    }
+
+    val cameraRemote: Flow<Boolean> = context.store.data.map { it[cameraRemoteKey] ?: true }.distinctUntilChanged()
+
+    suspend fun setCameraRemote(value: Boolean) {
+        context.store.edit { it[cameraRemoteKey] = value }
+    }
+
+    val cameraAsked: Flow<Boolean> = context.store.data.map { it[cameraAskedKey] ?: false }
+
+    suspend fun setCameraAsked() {
+        context.store.edit { it[cameraAskedKey] = true }
+    }
+
+    suspend fun resetCameraAccess() {
+        context.store.edit {
+            it.remove(cameraRemoteKey)
+            it.remove(cameraAskedKey)
+        }
+    }
+
+    val cameraFront: Flow<Boolean> = context.store.data.map { it[cameraFrontKey] ?: false }
+
+    suspend fun setCameraFront(value: Boolean) {
+        context.store.edit { it[cameraFrontKey] = value }
+    }
+
+    val watchedCameras: Flow<Set<String>> =
+        context.store.data.map { it[watchedCamerasKey].orEmpty() }.distinctUntilChanged()
+
+    suspend fun setCameraWatched(deviceId: String, watched: Boolean) {
+        context.store.edit {
+            val current = it[watchedCamerasKey].orEmpty()
+            it[watchedCamerasKey] = if (watched) current + deviceId else current - deviceId
+        }
+    }
+
+    suspend fun clearWatchedCameras() {
+        context.store.edit { it.remove(watchedCamerasKey) }
     }
 
     suspend fun deviceId(): String =

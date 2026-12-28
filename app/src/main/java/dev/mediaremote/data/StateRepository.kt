@@ -46,6 +46,16 @@ class StateRepository {
                 "battery" to state.battery?.let { mapOf("level" to it.percent, "charging" to it.charging) },
                 "ringing" to state.ringing,
                 "sleepAt" to state.sleepAtMs?.let { Timestamp(Date(it)) },
+                "sleepAtTrackEnd" to state.sleepAtTrackEnd,
+                "sound" to state.sound?.let {
+                    mapOf(
+                        "alarm" to it.alarm.level,
+                        "alarmMax" to it.alarm.max,
+                        "mode" to it.mode.wire,
+                        "canVibrate" to it.canVibrate,
+                    )
+                },
+                "canFlash" to state.canFlash,
             ),
         )
     }
@@ -116,6 +126,19 @@ class StateRepository {
         },
         ringing = doc.getBoolean("ringing") ?: false,
         sleepAtMs = doc.getTimestamp("sleepAt")?.toDate()?.time,
+        sleepAtTrackEnd = doc.getBoolean("sleepAtTrackEnd") ?: false,
+        sound = RingerMode.fromWire(doc.getString("sound.mode"))?.let { mode ->
+            Sound(
+                alarm = Volume(
+                    level = doc.getLong("sound.alarm")?.toInt() ?: 0,
+                    max = doc.getLong("sound.alarmMax")?.toInt() ?: 0,
+                    muted = false,
+                ),
+                mode = mode,
+                canVibrate = doc.getBoolean("sound.canVibrate") ?: false,
+            )
+        },
+        canFlash = doc.getBoolean("canFlash") ?: false,
     )
 
     private fun toOptions(doc: DocumentSnapshot) = PlaybackOptions(

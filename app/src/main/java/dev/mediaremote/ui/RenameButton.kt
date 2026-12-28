@@ -9,12 +9,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import dev.mediaremote.R
 import dev.mediaremote.data.MAX_NAME_LENGTH
 
 @Composable
 internal fun RenameButton(name: String, onRename: (String) -> Unit) {
     var draft by rememberSaveable { mutableStateOf<String?>(null) }
-    TextButton(onClick = { draft = name }) { Text("Rename") }
+    GlassRow(R.drawable.ic_edit, name, "Rename") { draft = name }
     val text = draft ?: return
     AlertDialog(
         onDismissRequest = { draft = null },

@@ -34,6 +34,7 @@ class MediaSessions(private val context: Context, private val onChanged: () -> U
     private val listener = ComponentName(context, MediaListener::class.java)
     private val handler = Handler(Looper.getMainLooper())
     private val focus = Focus()
+    private val hold = Hold()
     private var players: List<Player> = emptyList()
     private var started = false
 
@@ -127,6 +128,38 @@ class MediaSessions(private val context: Context, private val onChanged: () -> U
         players.map { it.controller }.filter(::isPlaying).forEach { it.transportControls.pause() }
     }
 
+    fun holdAll() {
+        if (!start()) throw CommandException("Notification access is not granted on this device")
+        hold.start(playingApps())
+        pauseAll()
+    }
+
+    fun releaseHeld() {
+        hold.release(playingApps()).forEach { app -> pick(app)?.controller?.transportControls?.play() }
+    }
+
+    fun untilTrackEnds(app: String?): () -> TimeLeft? {
+        val first = pick(app)?.controller ?: throw CommandException("Nothing is playing on this device")
+        if (duration(first) <= 0) throw CommandException("${appInfo.label(first.packageName)} does not say when this ends")
+        val packageName = first.packageName
+        var track = trackOf(first)
+        var lastLeft = 0L
+        return {
+            pick(packageName)?.controller?.takeIf { duration(it) > 0 && (trackOf(it) == track || lastLeft > SKIPPED_MS) }?.let {
+                track = trackOf(it)
+                val speed = it.playbackState?.playbackSpeed?.takeIf { value -> value > 0f } ?: 1f
+                lastLeft = ((duration(it) - position(it)) / speed).toLong()
+                TimeLeft(lastLeft, moving = isPlaying(it))
+            }
+        }
+    }
+
+    private fun trackOf(controller: MediaController): String? =
+        controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+
+    private fun playingApps(): Set<String> =
+        players.filter { isPlaying(it.controller) }.map { it.packageName }.toSet()
+
     fun run(type: CommandType, payload: Map<String, Any?>) {
         if (!start()) throw CommandException("Notification access is not granted on this device")
         val app = payload["app"] as? String
@@ -189,8 +222,9 @@ class MediaSessions(private val context: Context, private val onChanged: () -> U
     private fun changed() {
         focus.update(
             open = players.map { it.packageName },
-            nowPlaying = players.filter { isPlaying(it.controller) }.map { it.packageName }.toSet(),
+            nowPlaying = playingApps(),
         )
+        hold.update(playingApps())
         onChanged()
     }
 
@@ -263,6 +297,7 @@ class MediaSessions(private val context: Context, private val onChanged: () -> U
     private fun Map<String, Any?>.number(key: String): Number? = this[key] as? Number
 
     private companion object {
+        const val SKIPPED_MS = 5_000L
         const val MAX_CUSTOM_ACTIONS = 6
     }
 }

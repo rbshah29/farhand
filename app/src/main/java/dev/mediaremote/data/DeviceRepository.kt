@@ -10,6 +10,7 @@ import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import dev.mediaremote.BuildConfig
+import dev.mediaremote.camera.CameraRepository
 import dev.mediaremote.util.Permissions
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -17,7 +18,11 @@ import kotlinx.coroutines.tasks.await
 
 const val MAX_NAME_LENGTH = 40
 
-class DeviceRepository(private val context: Context, private val settings: Settings) {
+class DeviceRepository(
+    private val context: Context,
+    private val settings: Settings,
+    private val cameras: CameraRepository,
+) {
 
     suspend fun register(uid: String) {
         val isTablet = context.resources.configuration.smallestScreenWidthDp >= 600
@@ -69,6 +74,7 @@ class DeviceRepository(private val context: Context, private val settings: Setti
     }
 
     suspend fun remove(uid: String, deviceId: String) {
+        cameras.remove(uid, deviceId)
         while (true) {
             val commands = commandsCol(uid, deviceId).limit(400).get(Source.SERVER).await()
             if (commands.isEmpty) break

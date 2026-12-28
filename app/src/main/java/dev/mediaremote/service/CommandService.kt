@@ -18,6 +18,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.google.firebase.firestore.FirebaseFirestoreException
 import dev.mediaremote.App
+import dev.mediaremote.FindActivity
 import dev.mediaremote.MainActivity
 import dev.mediaremote.R
 import dev.mediaremote.data.Command
@@ -25,6 +26,7 @@ import dev.mediaremote.data.HEARTBEAT_MS
 import dev.mediaremote.data.isExpired
 import dev.mediaremote.executor.CommandException
 import dev.mediaremote.executor.CommandExecutor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -51,7 +53,6 @@ class CommandService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "farhand:commands")
             .apply { setReferenceCounted(false) }
     }
-    private var notifiedRinging = false
     private var work: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -88,9 +89,11 @@ class CommandService : Service() {
 
     private fun onStateChanged() {
         changes.tryEmit(Unit)
-        if (executor.isRinging == notifiedRinging) return
-        notifiedRinging = executor.isRinging
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
+        val message = if (executor.isRinging) executor.ringMessage else null
+        if (message == app.ringing.value) return
+        app.ringing.value = message
+        val manager = getSystemService(NotificationManager::class.java)
+        if (message == null) manager.cancel(FIND_NOTIFICATION_ID) else manager.notify(FIND_NOTIFICATION_ID, findAlert(message))
     }
 
     private suspend fun watchUser() {
@@ -160,7 +163,7 @@ class CommandService : Service() {
         }
     }
 
-    private fun execute(uid: String, deviceId: String, command: Command) {
+    private suspend fun execute(uid: String, deviceId: String, command: Command) {
         val error = try {
             val type = command.type ?: throw CommandException("This device does not support that command")
             if (isExpired(command.createdAtMs, System.currentTimeMillis())) {
@@ -170,6 +173,8 @@ class CommandService : Service() {
             null
         } catch (e: CommandException) {
             e.message
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: RuntimeException) {
             Log.w(TAG, "Command ${command.id} failed", e)
             "The device could not run the command"
@@ -185,22 +190,38 @@ class CommandService : Service() {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
-        val stopRinging = PendingIntent.getService(
-            this, 0,
-            Intent(this, CommandService::class.java).setAction(ACTION_STOP_RINGING),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
-        val ringing = executor.isRinging
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_play)
-            .setContentTitle(if (ringing) "Ringing so you can find this device" else "This device can be controlled")
-            .setContentText(
-                if (ringing) "Tap Stop to silence it" else "Your other signed-in devices can control media here",
-            )
+            .setContentTitle("This device can be controlled")
+            .setContentText("Your other signed-in devices can control media here")
             .setContentIntent(open)
             .setOngoing(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .apply { if (ringing) addAction(R.drawable.ic_volume_off, "Stop", stopRinging) }
+            .build()
+    }
+
+    private fun findAlert(message: String): Notification {
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(FIND_CHANNEL_ID, "Find device", NotificationManager.IMPORTANCE_HIGH)
+                .apply { setSound(null, null) },
+        )
+        val show = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, FindActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stop = PendingIntent.getService(this, 0, stopRingingIntent(this), PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Builder(this, FIND_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_volume_up)
+            .setContentTitle("Ringing so you can find this device")
+            .setContentText(message.ifEmpty { "Tap Stop to silence it" })
+            .setContentIntent(show)
+            .setFullScreenIntent(show, true)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setOngoing(true)
+            .addAction(R.drawable.ic_volume_off, "Stop", stop)
             .build()
     }
 
@@ -208,7 +229,12 @@ class CommandService : Service() {
         private const val TAG = "CommandService"
         private const val CHANNEL_ID = "remote_control"
         private const val NOTIFICATION_ID = 1
+        private const val FIND_CHANNEL_ID = "find_device"
+        private const val FIND_NOTIFICATION_ID = 5
         private const val ACTION_STOP_RINGING = "dev.mediaremote.STOP_RINGING"
+
+        fun stopRingingIntent(context: Context): Intent =
+            Intent(context, CommandService::class.java).setAction(ACTION_STOP_RINGING)
 
         private fun isStartRefusal(e: IllegalStateException): Boolean =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException
