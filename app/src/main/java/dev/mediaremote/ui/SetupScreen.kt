@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
-import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -39,21 +38,14 @@ import dev.mediaremote.R
 import dev.mediaremote.service.CommandService
 import dev.mediaremote.util.Permissions
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @Composable
-fun SetupScreen(app: App, uid: String, onBack: () -> Unit) {
+fun SetupScreen(app: App, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val controllable by app.settings.controllable.collectAsStateWithLifecycle(initialValue = false)
     val stayAwake by app.settings.stayAwake.collectAsStateWithLifecycle(initialValue = true)
-
-    val thisDevice by remember(uid) {
-        app.devices.observe(uid)
-            .map { list -> app.settings.deviceId().let { id -> list.firstOrNull { it.id == id } } }
-            .catch { Log.w("SetupScreen", "Could not load this device's name", it) }
-    }.collectAsStateWithLifecycle(initialValue = null)
 
     var resumes by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -71,9 +63,8 @@ fun SetupScreen(app: App, uid: String, onBack: () -> Unit) {
     }
 
     Screen("Remote control", onBack) {
-        thisDevice?.let { device -> RenameButton(device.name) { app.devices.rename(uid, device.id, it) } }
         val canEnable = hasAccess || controllable
-        GlassPanel {
+        Panel {
             ToggleRow(
                 title = "Allow control of this device",
                 body = if (canEnable) null else "Allow media access below first",
@@ -82,7 +73,7 @@ fun SetupScreen(app: App, uid: String, onBack: () -> Unit) {
             ) { enabled ->
                 scope.launch {
                     app.settings.setControllable(enabled)
-                    if (enabled) CommandService.startIfEnabled(app) else CommandService.stop(context, uid)
+                    if (enabled) CommandService.startIfEnabled(app) else app.auth.uid?.let { CommandService.stop(context, it) }
                 }
             }
             ToggleRow(
@@ -172,7 +163,7 @@ private fun Step(
     extra: @Composable () -> Unit = {},
     onGrant: () -> Unit,
 ) {
-    GlassPanel {
+    Panel {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.two), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
@@ -198,7 +189,7 @@ private fun Step(
     }
 }
 
-private fun Context.open(intent: Intent) {
+internal fun Context.open(intent: Intent) {
     try {
         startActivity(intent)
     } catch (_: ActivityNotFoundException) {

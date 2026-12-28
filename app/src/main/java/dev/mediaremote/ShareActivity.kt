@@ -13,6 +13,6 @@ class ShareActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val link = findLink(intent.getStringExtra(Intent.EXTRA_TEXT))
         val title = intent.getStringExtra(Intent.EXTRA_TITLE) ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)
-        setContent { FarhandTheme { ShareScreen(application as App, link, title, onClose = ::finish) } }
+        setContent { FarhandTheme((application as App).settings) { ShareScreen(application as App, link, title, onClose = ::finish) } }
     }
 }

@@ -11,6 +11,7 @@ import dev.mediaremote.data.CommandRepository
 import dev.mediaremote.data.DeviceRepository
 import dev.mediaremote.data.Settings
 import dev.mediaremote.data.StateRepository
+import dev.mediaremote.data.Toasts
 import dev.mediaremote.tv.TvRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,8 @@ class App : Application() {
 
     val camera = MutableStateFlow<CameraHost?>(null)
     val cover = MutableStateFlow<ScreenCover?>(null)
+
+    val toasts = Toasts()
 
     val saves = MutableStateFlow<List<Save>>(emptyList())
 

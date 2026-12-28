@@ -31,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.painterResource
@@ -43,41 +42,35 @@ import androidx.compose.ui.unit.dp
 
 private const val DISABLED_ALPHA = 0.4f
 
-internal enum class Glass(val fill: Float, val edge: Float) {
-    PANEL(0.06f, 0.2f),
-    CONTROL(0.1f, 0.28f),
-}
+@Composable
+internal fun Modifier.panel(
+    shape: Shape = MaterialTheme.shapes.large,
+    color: Color = MaterialTheme.colorScheme.surfaceContainer,
+): Modifier = clip(shape).background(color).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
 
 @Composable
-internal fun Modifier.glass(shape: Shape = MaterialTheme.shapes.large, layer: Glass = Glass.PANEL): Modifier =
-    clip(shape)
-        .background(Brush.verticalGradient(listOf(Color.White.copy(layer.fill * 1.8f), Color.White.copy(layer.fill))))
-        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(layer.edge), Color.White.copy(layer.edge / 5))), shape)
-
-@Composable
-internal fun GlassPanel(
+internal fun Panel(
     modifier: Modifier = Modifier,
     padding: PaddingValues = PaddingValues(Space.two),
     content: @Composable ColumnScope.() -> Unit,
 ) = Column(
-    modifier.fillMaxWidth().glass().padding(padding),
+    modifier.fillMaxWidth().panel().padding(padding),
     verticalArrangement = Arrangement.spacedBy(Space.two),
     content = content,
 )
 
 @Composable
-internal fun GlassRow(
+internal fun PanelRow(
     @DrawableRes icon: Int,
     title: String,
     body: String?,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     dot: Color? = null,
-    lit: Boolean = false,
     trailing: @Composable () -> Unit = {},
     onClick: () -> Unit,
 ) = Row(
-    modifier.fillMaxWidth().alpha(if (enabled) 1f else DISABLED_ALPHA).lit(lit).glass()
+    modifier.fillMaxWidth().alpha(if (enabled) 1f else DISABLED_ALPHA).panel()
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(Space.two),
     horizontalArrangement = Arrangement.spacedBy(Space.two),
     verticalAlignment = Alignment.CenterVertically,
@@ -107,12 +100,12 @@ internal fun StatusLine(text: String, dot: Color?) = Row(
 
 @Composable
 internal fun Disc(@DrawableRes icon: Int, size: Dp = Space.six) = Box(
-    Modifier.size(size).glass(CircleShape, Glass.CONTROL),
+    Modifier.size(size).panel(CircleShape, MaterialTheme.colorScheme.surfaceContainerHigh),
     contentAlignment = Alignment.Center,
 ) { Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(size / 2)) }
 
 @Composable
-internal fun GlassButton(
+internal fun RoundButton(
     @DrawableRes icon: Int,
     label: String,
     modifier: Modifier = Modifier,
@@ -120,7 +113,7 @@ internal fun GlassButton(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) = Box(
-    modifier.size(size).alpha(if (enabled) 1f else DISABLED_ALPHA).glass(CircleShape, Glass.CONTROL)
+    modifier.size(size).alpha(if (enabled) 1f else DISABLED_ALPHA).panel(CircleShape, MaterialTheme.colorScheme.surfaceContainerHigh)
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
     contentAlignment = Alignment.Center,
 ) { Icon(painterResource(icon), contentDescription = label, modifier = Modifier.size(size / 2)) }
@@ -162,7 +155,9 @@ internal fun Action(
     } else {
         Modifier.toggleable(value = on, enabled = enabled, role = Role.Switch) { onClick() }
     }
-    val lit = if (on == true) Modifier.clip(CircleShape).background(accent) else Modifier.glass(CircleShape, Glass.CONTROL)
+    val lit = if (on == true) Modifier.clip(CircleShape).background(accent) else {
+        Modifier.panel(CircleShape, MaterialTheme.colorScheme.surfaceContainerHigh)
+    }
     Column(
         modifier.clip(MaterialTheme.shapes.medium).then(press).alpha(if (enabled) 1f else DISABLED_ALPHA)
             .padding(vertical = Space.one),
@@ -173,7 +168,11 @@ internal fun Action(
             Icon(
                 painterResource(icon),
                 contentDescription = null,
-                tint = if (on == true) Ink else MaterialTheme.colorScheme.onSurface,
+                tint = when {
+                    on != true -> MaterialTheme.colorScheme.onSurface
+                    accent == Recording -> Ink
+                    else -> MaterialTheme.colorScheme.onPrimary
+                },
                 modifier = Modifier.size(Space.three),
             )
         }

@@ -104,7 +104,7 @@ internal fun SlideToDelete(
                 Icon(
                     painterResource(R.drawable.ic_delete),
                     contentDescription = null,
-                    tint = Ink,
+                    tint = MaterialTheme.colorScheme.onError,
                     modifier = Modifier.size(Space.three).graphicsLayer {
                         val progress = if (width > 0) (-slide.value / (width * DELETE_SHARE)).coerceIn(0f, 1f) else 0f
                         alpha = progress

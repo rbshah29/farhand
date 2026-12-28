@@ -146,11 +146,15 @@ class WatchService : Service() {
             NotificationChannel(BATTERY_CHANNEL_ID, "Battery alerts", NotificationManager.IMPORTANCE_HIGH),
         )
         val low = event == BatteryEvent.LOW
+        val title = if (low) "$name is at ${battery.percent}%" else "$name is fully charged"
+        val open = app.toasts.onScreen
+        if (open) app.toasts.show(title, key = "battery:$deviceId", icon = R.drawable.ic_battery)
         manager.notify(
             deviceId, BATTERY_ID,
             NotificationCompat.Builder(this, BATTERY_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_battery)
-                .setContentTitle(if (low) "$name is at ${battery.percent}%" else "$name is fully charged")
+                .setContentTitle(title)
+                .setSilent(open)
                 .setContentText(if (low) "Plug it in soon" else "You can unplug it")
                 .setContentIntent(
                     PendingIntent.getActivity(
@@ -173,17 +177,17 @@ class WatchService : Service() {
             NotificationChannel(ALERT_CHANNEL_ID, "Camera alerts", NotificationManager.IMPORTANCE_HIGH),
         )
         val motion = event == CameraEvent.MOTION
+        val title = when (event) {
+            CameraEvent.MOTION -> "Movement on $name"
+            CameraEvent.TURNED_OFF -> "$name's camera was turned off"
+            else -> "Lost contact with $name's camera"
+        }
+        if (app.toasts.onScreen) app.toasts.show(title, key = "camera:$deviceId", icon = R.drawable.ic_camera)
         manager.notify(
             deviceId, if (motion) MOTION_ID else STATUS_ID,
             NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_camera)
-                .setContentTitle(
-                    when (event) {
-                        CameraEvent.MOTION -> "Movement on $name"
-                        CameraEvent.TURNED_OFF -> "$name's camera was turned off"
-                        else -> "Lost contact with $name's camera"
-                    },
-                )
+                .setContentTitle(title)
                 .setContentText(if (motion) "Tap to watch" else "You won't get movement alerts until it is back")
                 .setWhen(status.motionAtMs?.takeIf { motion } ?: System.currentTimeMillis())
                 .setShowWhen(true)

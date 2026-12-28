@@ -3,7 +3,6 @@ package dev.mediaremote.ui
 import android.Manifest
 import android.os.Build
 import android.view.WindowManager
-import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -84,7 +83,7 @@ internal fun CameraSection(
     LaunchedEffect(turningOn) {
         if (!turningOn) return@LaunchedEffect
         delay(TURN_ON_TIMEOUT_MS)
-        message = "The camera did not turn on. That device may be asleep or offline."
+        app.toasts.problem("The camera did not turn on. That device may be asleep or offline.")
         turningOn = false
     }
 
@@ -95,27 +94,25 @@ internal fun CameraSection(
         app.cameras.request(uid, deviceId, CameraSwitch.POWER, on)
     }
 
-    GlassPanel {
+    Panel {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(MaterialTheme.shapes.medium).background(Ink.copy(alpha = 0.5f)),
+            Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
             when {
                 live && watching -> Live(app, uid, deviceId, status)
-                live -> Idle { Button(onClick = { onWatch(true) }) { Text("Watch live") } }
-                status.isReady(now) -> Idle {
-                    Button(onClick = { turn(true) }, enabled = !turningOn) {
-                        Text(if (turningOn) "Turning on…" else "Turn on camera")
-                    }
+                live -> Button(onClick = { onWatch(true) }) { Text("Watch live") }
+                status.isReady(now) -> Button(onClick = { turn(true) }, enabled = !turningOn) {
+                    Text(if (turningOn) "Turning on…" else "Turn on camera")
                 }
-                status.on || status.ready -> Idle { Hint("Can't reach the camera. That device may be asleep or offline.") }
-                else -> Idle { Hint("On that device, open Farhand, tap Camera and turn on remote start.") }
+                status.on || status.ready -> Hint("Can't reach the camera. That device may be asleep or offline.")
+                else -> Hint("On that device, open Farhand, go to Settings, tap Use as camera and turn on remote start.")
             }
             if (live && status.recording) {
                 Badge("REC", Recording, Modifier.align(Alignment.TopEnd).padding(Space.one))
             }
             if (live && watching) {
-                GlassButton(
+                RoundButton(
                     R.drawable.ic_stop_watching,
                     "Stop watching",
                     Modifier.align(Alignment.BottomEnd).padding(Space.one),
@@ -143,19 +140,13 @@ internal fun CameraSection(
         MovementToggle(app, deviceId)
     }
     if (status.sharesRecordings && (live || status.isReady(now))) {
-        GlassRow(
+        PanelRow(
             icon = R.drawable.ic_recordings,
             title = "Recordings",
             body = "Play them, or save them to this device",
             onClick = onRecordings,
         )
     }
-}
-
-@Composable
-private fun Idle(content: @Composable () -> Unit) {
-    Glow(MaterialTheme.colorScheme.primary, Modifier.fillMaxSize())
-    content()
 }
 
 @Composable
@@ -184,7 +175,7 @@ internal fun Badge(text: String, dot: Color, modifier: Modifier = Modifier) = Ro
     verticalAlignment = Alignment.CenterVertically,
 ) {
     Box(Modifier.size(Space.one).background(dot, CircleShape))
-    Text(text, style = MaterialTheme.typography.labelMedium)
+    Text(text, style = MaterialTheme.typography.labelMedium, color = Color.White)
 }
 
 @Composable
@@ -247,7 +238,7 @@ private fun BoxScope.Live(app: App, uid: String, deviceId: String, camera: Camer
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
-    GlassButton(
+    RoundButton(
         R.drawable.ic_snapshot,
         "Take a photo",
         Modifier.align(Alignment.BottomStart).padding(Space.one),
@@ -256,8 +247,11 @@ private fun BoxScope.Live(app: App, uid: String, deviceId: String, camera: Camer
         saving = true
         scope.launch {
             val saved = viewer.picture.snapshot()?.let { savePhoto(context, it) } == true
-            val text = if (saved) "Photo saved in $PHOTO_FOLDER on this device" else "Could not save the photo"
-            Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+            if (saved) {
+                app.toasts.done("Photo saved in $PHOTO_FOLDER on this device", icon = R.drawable.ic_snapshot)
+            } else {
+                app.toasts.problem("Could not save the photo")
+            }
             saving = false
         }
     }

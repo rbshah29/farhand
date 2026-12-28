@@ -180,6 +180,7 @@ class CameraService : Service() {
             front = app.settings.cameraFront.first(),
             canHear = granted(Manifest.permission.RECORD_AUDIO),
             sound = app.settings.cameraSound.first(),
+            onSaved = { app.cameras.publishSaved(uid, deviceId) },
         ) { app.cameras.motion(uid, deviceId) }
         blackProblem.value = null
         app.camera.value = host
@@ -244,7 +245,7 @@ class CameraService : Service() {
             !on -> null
             kind == ScreenCover.BLACK && screenOff -> "The screen on that device is already off."
             !Settings.canDrawOverlays(this) ->
-                "Allow this once on that device: Farhand → Camera → Allow screen control."
+                "Allow this once on that device: Farhand → Settings → Use as camera → Allow screen control."
             else -> null
         }
         if (!on && app.cover.value == kind) app.cover.value = null

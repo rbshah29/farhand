@@ -3,6 +3,8 @@ package dev.mediaremote.remote
 import android.util.Log
 import com.google.firebase.firestore.FirebaseFirestoreException
 import dev.mediaremote.App
+import dev.mediaremote.camera.CameraStatus
+import dev.mediaremote.data.Battery
 import dev.mediaremote.data.CommandStatus
 import dev.mediaremote.data.CommandType
 import dev.mediaremote.data.Device
@@ -66,13 +68,22 @@ fun DeviceState.playingLabel(): String? = nowPlaying?.let { playing ->
     listOf(playing.title.ifEmpty { appLabel(playing.app) }, playing.artist).filter { it.isNotEmpty() }.joinToString(" · ")
 }
 
-fun App.observeStates(uid: String, deviceIds: List<String>): Flow<Map<String, DeviceState>> {
+fun App.observeStates(uid: String, deviceIds: List<String>): Flow<Map<String, DeviceState>> =
+    observeEach(deviceIds, DeviceState()) { states.observe(uid, it) }
+
+fun App.observeCameras(uid: String, deviceIds: List<String>): Flow<Map<String, CameraStatus>> =
+    observeEach(deviceIds, CameraStatus()) { cameras.observe(uid, it) }
+
+fun App.observeCameraBatteries(uid: String, deviceIds: List<String>): Flow<Map<String, Battery?>> =
+    observeEach(deviceIds, null) { cameras.observeBattery(uid, it) }
+
+private fun <T> observeEach(deviceIds: List<String>, fallback: T, observe: (String) -> Flow<T>): Flow<Map<String, T>> {
     if (deviceIds.isEmpty()) return flowOf(emptyMap())
     val each = deviceIds.map { id ->
-        states.observe(uid, id).map { id to it }.catch { cause ->
+        observe(id).map { id to it }.catch { cause ->
             if (cause !is FirebaseFirestoreException) throw cause
-            Log.w("Remote", "Could not load what's playing", cause)
-            emit(id to DeviceState())
+            Log.w("Remote", "Could not load a device", cause)
+            emit(id to fallback)
         }
     }
     return combine(each) { it.toMap() }

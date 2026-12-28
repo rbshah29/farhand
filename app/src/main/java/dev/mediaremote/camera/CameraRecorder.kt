@@ -33,6 +33,7 @@ class CameraRecorder(
     private val frames: CameraFrames,
     private val sound: StateFlow<Boolean>,
     private val pieceMs: Long = PIECE_MS,
+    private val onSaved: () -> Unit = {},
 ) {
     private val recordings = Recordings(context)
     private val problemFlow = MutableStateFlow<String?>(null)
@@ -66,6 +67,7 @@ class CameraRecorder(
         val renderer = EglRenderer("farhand-recorder")
         var started = false
         var kept = false
+        var stopped = true
         try {
             context.contentResolver.openFileDescriptor(uri, "rw").use { file ->
                 recorder.prepare(size, withSound, file?.fileDescriptor ?: throw IOException("No file"))
@@ -81,6 +83,7 @@ class CameraRecorder(
             problemFlow.value = null
             frames.add(renderer)
             waitForEnd(watcher, size, withSound, failed)
+            stopped = false
         } catch (e: IOException) {
             Log.w(TAG, "Could not record", e)
         } catch (e: IllegalStateException) {
@@ -92,6 +95,7 @@ class CameraRecorder(
             kept = started && recorder.finish()
             recorder.release()
             if (kept) recordings.finish(uri) else recordings.delete(uri)
+            if (kept && stopped) onSaved()
         }
         return kept && !failed.isCompleted
     }

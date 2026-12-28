@@ -21,6 +21,7 @@ data class CameraStatus(
     val zoom: Int = 1,
     val mostZoom: Int = 0,
     val recordingLink: Int = 0,
+    val savedAtMs: Long? = null,
 ) {
     val sharesRecordings: Boolean get() = recordingLink > 0
 

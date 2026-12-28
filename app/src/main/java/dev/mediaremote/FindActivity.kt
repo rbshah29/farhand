@@ -22,7 +22,7 @@ class FindActivity : ComponentActivity() {
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        setContent { FarhandTheme { FindScreen(ringing) { startService(CommandService.stopRingingIntent(this)) } } }
+        setContent { FarhandTheme((application as App).settings) { FindScreen(ringing) { startService(CommandService.stopRingingIntent(this)) } } }
         lifecycleScope.launch {
             ringing.first { it == null }
             finish()

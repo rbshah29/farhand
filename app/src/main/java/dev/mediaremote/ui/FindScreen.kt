@@ -23,7 +23,7 @@ internal fun FindScreen(ringing: StateFlow<String?>, onStop: () -> Unit) {
     Screen(
         title = null,
         onBack = null,
-        hero = { IconHero(R.drawable.ic_find, heroHeight(HERO_SHARE), MaterialTheme.colorScheme.tertiary) },
+        hero = { IconHero(R.drawable.ic_find, heroHeight(HERO_SHARE)) },
     ) {
         Text(
             message.orEmpty().ifEmpty { "Someone is looking for this device" },

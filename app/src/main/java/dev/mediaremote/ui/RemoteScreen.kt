@@ -1,23 +1,28 @@
 package dev.mediaremote.ui
 
+import androidx.annotation.DrawableRes
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LeadingIconTab
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.runtime.key
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.text.format.DateUtils
 import android.util.Log
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -40,16 +45,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -79,14 +81,20 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
-private const val SCROLL_TO_CAMERA_MS = 6_000L
+private const val COVER_SHARE = 0.32f
 private const val SEEK_STEP_MS = 10_000L
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
+enum class RemoteStart { MEDIA, CAMERA, WATCH }
+
+internal enum class RemoteTab(val label: String, @param:DrawableRes val icon: Int) {
+    MEDIA("Media", R.drawable.ic_music),
+    CAMERA("Camera", R.drawable.ic_camera),
+}
+
 @Composable
-fun RemoteScreen(app: App, uid: String, deviceId: String, openCamera: Boolean, onRecordings: () -> Unit, onBack: () -> Unit) {
+fun RemoteScreen(app: App, uid: String, deviceId: String, start: RemoteStart, onRecordings: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var status by remember(deviceId) { mutableStateOf<String?>(null) }
@@ -101,7 +109,7 @@ fun RemoteScreen(app: App, uid: String, deviceId: String, openCamera: Boolean, o
     }.collectAsStateWithLifecycle(initialValue = DeviceState())
     val artwork by remember(uid, deviceId) {
         app.states.observeArtwork(uid, deviceId)
-            .map { art -> art?.let { it.key to decodeImage(it.jpeg)?.let(::coverOf) } }
+            .map { art -> art?.let { it.key to decodeImage(it.jpeg)?.asImageBitmap() } }
             .flowOn(Dispatchers.Default)
             .catch { Log.w("RemoteScreen", "Could not load artwork", it) }
     }.collectAsStateWithLifecycle(initialValue = null)
@@ -124,7 +132,11 @@ fun RemoteScreen(app: App, uid: String, deviceId: String, openCamera: Boolean, o
         }
     }
 
-    var watching by remember(deviceId, openCamera) { mutableStateOf(openCamera) }
+    LaunchedEffect(status) { status?.let { app.toasts.problem(it, key = "remote") } }
+
+    var tab by rememberSaveable(deviceId, start) { mutableStateOf(if (start == RemoteStart.MEDIA) RemoteTab.MEDIA else RemoteTab.CAMERA) }
+    var watching by remember(deviceId, start) { mutableStateOf(start == RemoteStart.WATCH) }
+    val filming = watching && tab == RemoteTab.CAMERA
     var expectedLevel by remember(deviceId) { mutableStateOf<Int?>(null) }
     LaunchedEffect(state.volume, status) { expectedLevel = null }
     val steps = remember(deviceId) { VolumeSteps(scope) { send(CommandType.VOLUME, mapOf("steps" to it)) } }
@@ -136,8 +148,8 @@ fun RemoteScreen(app: App, uid: String, deviceId: String, openCamera: Boolean, o
 
     val activity = LocalActivity.current as? MainActivity
     val hasVolume = state.volume != null
-    DisposableEffect(activity, deviceId, hasVolume, watching) {
-        activity?.onVolumeKey = if (hasVolume && !watching) ::stepVolume else null
+    DisposableEffect(activity, deviceId, hasVolume, filming) {
+        activity?.onVolumeKey = if (hasVolume && !filming) ::stepVolume else null
         onDispose { activity?.onVolumeKey = null }
     }
 
@@ -158,20 +170,14 @@ fun RemoteScreen(app: App, uid: String, deviceId: String, openCamera: Boolean, o
         icons = icons,
         status = status,
         now = now,
-        showNotification = showNotification ?: true,
         fade = fade,
         pauseOnCall = callDevice == deviceId,
         onBack = onBack,
-        showCamera = openCamera,
+        tab = tab,
+        onTab = { tab = it },
         batteryAlerts = { BatteryToggle(app, deviceId) },
         camera = { CameraSection(app, uid, deviceId, watching, onRecordings) { watching = it } },
         onRename = { app.devices.rename(uid, deviceId, it) },
-        onShowNotification = { show ->
-            scope.launch {
-                app.settings.setRemoteNotification(show)
-                if (!show) RemoteService.stop(context)
-            }
-        },
         onFade = { scope.launch { app.settings.setFadeSleepTimer(it) } },
         onPauseOnCall = { on -> scope.launch { app.settings.setCallDevice(if (on) deviceId else null) } },
         onStepVolume = ::stepVolume,
@@ -183,19 +189,18 @@ fun RemoteScreen(app: App, uid: String, deviceId: String, openCamera: Boolean, o
 internal fun RemoteContent(
     device: Device?,
     state: DeviceState,
-    cover: Cover?,
+    cover: ImageBitmap?,
     icons: Map<String, ImageBitmap?>,
     status: String?,
     now: Long,
-    showNotification: Boolean,
     fade: Boolean,
     pauseOnCall: Boolean,
     onBack: () -> Unit,
-    showCamera: Boolean,
+    tab: RemoteTab,
+    onTab: (RemoteTab) -> Unit,
     camera: @Composable () -> Unit,
     batteryAlerts: @Composable () -> Unit,
     onRename: (String) -> Unit,
-    onShowNotification: (Boolean) -> Unit,
     onFade: (Boolean) -> Unit,
     onPauseOnCall: (Boolean) -> Unit,
     onStepVolume: (Int) -> Unit,
@@ -205,40 +210,31 @@ internal fun RemoteContent(
     fun sendToApp(type: CommandType, vararg payload: Pair<String, Any>) =
         send(type, if (playing == null) mapOf(*payload) else mapOf(*payload, "app" to playing.app))
 
-    val scroll = rememberScrollState()
-    LaunchedEffect(showCamera) {
-        if (!showCamera) return@LaunchedEffect
-        withTimeoutOrNull(SCROLL_TO_CAMERA_MS) { snapshotFlow { scroll.maxValue }.collect { scroll.scrollTo(it) } }
-    }
-
     var options by rememberSaveable { mutableStateOf(false) }
     Screen(
         title = device?.name ?: "Device",
         onBack = onBack,
-        lights = cover?.lights ?: Lights.Default,
-        soft = cover?.soft,
-        scroll = scroll,
+        scroll = key(tab) { rememberScrollState() },
         subtitle = { if (device != null) Presence(device, state.battery, now) },
-        actions = { GlassButton(R.drawable.ic_more, "Options") { options = true } },
-        hero = {
-            PlayingHero(
-                cover = cover,
-                title = playing?.let { it.title.ifEmpty { state.appLabel(it.app) } } ?: "Nothing playing",
-                artist = playing?.artist.orEmpty(),
-            )
-        },
-        overlay = { if (status != null) Notice(status) },
+        actions = { RoundButton(R.drawable.ic_more, "Options") { options = true } },
+        header = { RemoteTabs(tab, onTab) },
     ) {
+        if (tab == RemoteTab.CAMERA) return@Screen camera()
+        NowPlayingHeader(
+            cover = cover,
+            title = playing?.let { it.title.ifEmpty { state.appLabel(it.app) } } ?: "Nothing playing",
+            artist = playing?.artist.orEmpty(),
+        )
         if (state.apps.isNotEmpty()) {
             AppPicker(state.apps, selected = playing?.app, icons) { send(CommandType.SELECT_APP, mapOf("app" to it)) }
         }
-        GlassPanel {
+        Panel {
             if (playing != null) SeekBar(playing, now, failure = status) { sendToApp(CommandType.SEEK, "positionMs" to it) }
             Transport(playing?.isPlaying == true, ::sendToApp)
             if (playing != null) PlaybackOptionsRow(playing, ::sendToApp)
         }
         state.volume?.let { volume ->
-            GlassPanel(padding = PaddingValues(Space.one)) {
+            Panel(padding = PaddingValues(Space.one)) {
                 VolumeRow(
                     volume = volume,
                     failure = status,
@@ -248,7 +244,7 @@ internal fun RemoteContent(
                 )
             }
         }
-        GlassPanel(padding = PaddingValues(Space.one)) {
+        Panel(padding = PaddingValues(Space.one)) {
             Row(Modifier.fillMaxWidth()) {
                 SleepTimerButton(state, now, fade, onFade, Modifier.weight(1f)) { send(CommandType.SLEEP_TIMER, it) }
                 FindButton(state, send, Modifier.weight(1f))
@@ -258,20 +254,11 @@ internal fun RemoteContent(
                 }
             }
         }
-        SectionLabel("Camera")
-        camera()
     }
 
     if (!options) return
     Sheet("Options", onClose = { options = false }) {
         if (device != null) RenameButton(device.name, onRename)
-        ToggleRow(
-            title = "Show in notifications",
-            body = "Also on the lock screen. Closes after 15 minutes without playback.",
-            checked = showNotification,
-            enabled = true,
-            onChange = onShowNotification,
-        )
         if (state.sound != null) CallToggle(pauseOnCall, onPauseOnCall)
         batteryAlerts()
     }
@@ -284,15 +271,59 @@ private fun Presence(device: Device, battery: Battery?, now: Long) {
 }
 
 @Composable
-private fun BoxScope.Notice(text: String) = Text(
-    text,
-    style = MaterialTheme.typography.bodyMedium,
-    color = MaterialTheme.colorScheme.onErrorContainer,
-    modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(Space.two)
-        .widthIn(max = MAX_CONTENT_WIDTH).fillMaxWidth()
-        .background(MaterialTheme.colorScheme.errorContainer, MaterialTheme.shapes.medium).padding(Space.two)
-        .semantics { liveRegion = LiveRegionMode.Polite },
-)
+private fun RemoteTabs(selected: RemoteTab, onSelect: (RemoteTab) -> Unit) = PrimaryTabRow(
+    selectedTabIndex = selected.ordinal,
+    modifier = Modifier.widthIn(max = MAX_CONTENT_WIDTH),
+    containerColor = MaterialTheme.colorScheme.background,
+    divider = { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) },
+) {
+    RemoteTab.entries.forEach { tab ->
+        LeadingIconTab(
+            selected = tab == selected,
+            onClick = { onSelect(tab) },
+            text = { Text(tab.label) },
+            icon = { Icon(painterResource(tab.icon), contentDescription = null) },
+            unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun NowPlayingHeader(cover: ImageBitmap?, title: String, artist: String) = Column(
+    Modifier.fillMaxWidth(),
+    horizontalAlignment = Alignment.CenterHorizontally,
+) {
+    val art = Modifier.size(heroHeight(COVER_SHARE)).panel()
+    if (cover == null) {
+        Box(art, contentAlignment = Alignment.Center) {
+            Icon(
+                painterResource(R.drawable.ic_music),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(Space.six),
+            )
+        }
+    } else {
+        Image(cover, contentDescription = null, contentScale = ContentScale.Crop, modifier = art)
+    }
+    Text(
+        title,
+        style = MaterialTheme.typography.headlineSmall,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(top = Space.two),
+    )
+    if (artist.isNotEmpty()) {
+        Text(
+            artist,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
 
 @Composable
 private fun Transport(isPlaying: Boolean, send: (CommandType, Array<out Pair<String, Any>>) -> Unit) = Row(

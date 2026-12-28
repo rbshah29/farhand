@@ -78,7 +78,7 @@ private fun Targets(app: App, uid: String, link: String, title: String?) {
 
     if (devices?.isEmpty() == true) Text("No other devices yet.")
     devices.orEmpty().forEach { device ->
-        GlassRow(
+        PanelRow(
             icon = if (device.type == "tablet") R.drawable.ic_tablet else R.drawable.ic_phone,
             title = device.name,
             body = presenceLabel(device, now),

@@ -83,7 +83,6 @@ internal fun CameraScreen(app: App, onBack: () -> Unit) {
                 IconHero(R.drawable.ic_camera, heroHeight(HERO_SHARE))
             } else {
                 Preview(app.rtc, current)
-                TopShade()
             }
         },
     ) {
@@ -97,7 +96,7 @@ internal fun CameraScreen(app: App, onBack: () -> Unit) {
             Running(app, current)
         }
         if (refused) Problem("Farhand needs the Camera permission. Allow it in Android's app settings.")
-        GlassPanel {
+        Panel {
             ToggleRow(
                 title = "Remote start",
                 body = "Your other devices can turn it on. After a restart, open Farhand here once.",
@@ -144,7 +143,7 @@ private fun Running(app: App, host: CameraHost) {
     val problem by host.problem.collectAsStateWithLifecycle()
     val recording by host.recording.collectAsStateWithLifecycle()
     val recordingProblem by host.recorder.problem.collectAsStateWithLifecycle()
-    GlassPanel {
+    Panel {
         CameraControls(
             front = front,
             sound = sound,

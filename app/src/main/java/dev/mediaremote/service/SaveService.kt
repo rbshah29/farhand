@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
+import android.text.format.DateUtils
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -125,6 +126,12 @@ class SaveService : Service() {
         } catch (e: IOException) {
             Log.w(TAG, "Could not save the recording", e)
             SaveState.FAILED
+        }
+        val name = DateUtils.formatDateTime(this, save.recording.startedAtMs, DateUtils.FORMAT_SHOW_TIME)
+        when (problem) {
+            null -> app.toasts.done("Recording from $name saved to Downloads", icon = R.drawable.ic_save)
+            SaveState.NO_ROOM -> app.toasts.problem("Not saved: storage on this device is almost full")
+            else -> app.toasts.problem("Could not save the recording from $name")
         }
         app.saves.update { list ->
             if (problem == null) list.without(save) else list.changing(save) { it.copy(state = problem) }

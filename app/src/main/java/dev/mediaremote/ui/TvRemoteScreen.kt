@@ -115,17 +115,17 @@ internal fun TvRemoteContent(
         subtitle = { StatusLine(statusLabel(state), statusColor(state)) },
         actions = {
             KeyButton(R.drawable.ic_power, "Power", connected) { onKey(TvKey.POWER) }
-            GlassButton(R.drawable.ic_more, "Options") { options = true }
+            RoundButton(R.drawable.ic_more, "Options") { options = true }
         },
     ) {
         state.problem?.let {
-            GlassPanel {
+            Panel {
                 Problem(it.message)
                 OutlinedButton(onClick = onRetry) { Text("Try again") }
             }
         }
         DirectionPad(connected, Modifier.align(Alignment.CenterHorizontally), onKey)
-        GlassPanel {
+        Panel {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 KeyButton(R.drawable.ic_back, "Back on TV", connected) { onKey(TvKey.BACK) }
                 KeyButton(R.drawable.ic_home, "Home", connected) { onKey(TvKey.HOME) }
@@ -175,7 +175,7 @@ private fun statusLabel(state: TvState): String {
 
 @Composable
 private fun DirectionPad(enabled: Boolean, modifier: Modifier, onKey: (TvKey) -> Unit) =
-    Box(modifier.size(288.dp).glass(CircleShape), contentAlignment = Alignment.Center) {
+    Box(modifier.size(288.dp).panel(CircleShape), contentAlignment = Alignment.Center) {
         PadKey(R.drawable.ic_up, "Up", enabled, Alignment.TopCenter) { onKey(TvKey.UP) }
         PadKey(R.drawable.ic_left, "Left", enabled, Alignment.CenterStart) { onKey(TvKey.LEFT) }
         FilledIconButton(onClick = { onKey(TvKey.OK) }, enabled = enabled, modifier = Modifier.size(96.dp)) {
@@ -200,7 +200,7 @@ private fun BoxScope.PadKey(
 
 @Composable
 private fun KeyButton(@DrawableRes icon: Int, label: String, enabled: Boolean, onClick: () -> Unit) =
-    GlassButton(icon, label, enabled = enabled, onClick = onClick)
+    RoundButton(icon, label, enabled = enabled, onClick = onClick)
 
 @Composable
 private fun TextEntry(enabled: Boolean, onText: (String) -> Unit, onKey: (TvKey) -> Unit) {
@@ -231,7 +231,7 @@ private fun TextEntry(enabled: Boolean, onText: (String) -> Unit, onKey: (TvKey)
 @Composable
 private fun ForgetButton(name: String, onForget: () -> Unit) {
     var asking by remember { mutableStateOf(false) }
-    GlassRow(R.drawable.ic_delete, "Forget this TV", null) { asking = true }
+    PanelRow(R.drawable.ic_delete, "Forget this TV", null) { asking = true }
     if (!asking) return
     Confirm(
         title = "Forget $name?",

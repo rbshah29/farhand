@@ -77,7 +77,7 @@ private fun ChooseTv(tvs: TvRepository, busy: Boolean, onChoose: (host: String, 
     Text(if (found.isEmpty()) "Looking for TVs…" else "Choose your TV", style = MaterialTheme.typography.headlineSmall)
     Note("Android TV and Google TV. Turn it on and use the same Wi-Fi.")
     found.forEach { tv ->
-        GlassRow(R.drawable.ic_tv, tv.name, tv.host, enabled = !busy) { onChoose(tv.host, tv.name) }
+        PanelRow(R.drawable.ic_tv, tv.name, tv.host, enabled = !busy) { onChoose(tv.host, tv.name) }
     }
     OutlinedTextField(
         value = address,

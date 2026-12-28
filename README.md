@@ -3,7 +3,9 @@
 Control the media playing on one Android device from another, signed in to the same Google account.
 Android 10+, no root.
 
+- Dashboard with what is playing, cameras and batteries on your devices
 - Google sign-in, device list with online status
+- Light and dark mode, or follow the system, with an ink splat when it changes
 - Play / pause / next / previous, with title, album art and a draggable seek bar
 - Play or pause from each device's card, and pause every device at once
 - Pick which media app to control when several are open
@@ -16,6 +18,7 @@ Android 10+, no root.
 - Pause the other device during phone calls and resume it afterwards
 - Player in the notification shade and on the lock screen, home screen widget, Quick Settings tile
 - Rename devices
+- See which permissions are allowed or missing, in Settings
 - Remote for Android TV and Google TV on the same Wi-Fi
 - Use a device as a nanny or security camera, with live video, sound, recording, photos, zoom,
   night light and movement alerts
@@ -42,7 +45,7 @@ Android 10+, no root.
     adb devices
     adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk
 
-On each device you want to control, open **Remote control**, grant the permissions, and turn on
+On each device you want to control, open **Settings → Remote control**, grant the permissions, and turn on
 **Allow control of this device**.
 
 ## TV remote
@@ -51,7 +54,7 @@ Works with Android TV and Google TV devices that have Google's Android TV Remote
 Samsung (Tizen), LG (webOS) and Roku TVs are not supported.
 
 1. Turn the TV on and connect the phone to the same Wi-Fi.
-2. Tap **Add a TV** and choose it. If it isn't listed, type the IP address from the TV's network settings.
+2. Open **Devices**, tap **Add a TV** and choose it. If it isn't listed, type the IP address from the TV's network settings.
 3. Enter the 6-character code shown on the TV.
 
 Limits:
@@ -79,9 +82,9 @@ The `reverse` lines are only for a USB phone. The protocol follows
 ## Camera
 
 1. On the device that films, open Farhand once and allow the camera, microphone and black screen when asked. Keep it
-   plugged in. **Remote start** is on by default; turn it off under **Camera** if you don't want it.
-2. On the device that watches, open the camera device. The **Camera** section is below the media controls. Tap **Turn on
-   camera**.
+   plugged in. **Remote start** is on by default; turn it off under **Settings → Use
+   as camera** if you don't want it.
+2. On the device that watches, open the camera device, choose the **Camera** tab and tap **Turn on camera**.
 3. For alerts, turn on **Movement alerts** there, and allow running in the background.
 
 **Record** saves video on the camera device in `Movies/Farhand`, whether or not anyone is watching. It is split into

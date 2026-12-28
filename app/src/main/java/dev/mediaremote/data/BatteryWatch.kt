@@ -1,6 +1,6 @@
 package dev.mediaremote.data
 
-private const val LOW_PERCENT = 15
+const val LOW_BATTERY_PERCENT = 15
 private const val LOW_OVER_PERCENT = 20
 private const val FULL_PERCENT = 100
 private const val FULL_OVER_PERCENT = 95
@@ -12,7 +12,7 @@ class BatteryWatch {
 
     fun update(battery: Battery): BatteryEvent? {
         val before = state
-        val low = if (before == BatteryEvent.LOW) LOW_OVER_PERCENT else LOW_PERCENT
+        val low = if (before == BatteryEvent.LOW) LOW_OVER_PERCENT else LOW_BATTERY_PERCENT
         val full = if (before == BatteryEvent.FULL) FULL_OVER_PERCENT else FULL_PERCENT
         val now = when {
             !battery.charging && battery.percent <= low -> BatteryEvent.LOW

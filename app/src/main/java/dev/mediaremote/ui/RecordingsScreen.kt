@@ -10,11 +10,6 @@ import android.view.Surface
 import android.view.TextureView
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,8 +19,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -47,9 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -67,6 +57,7 @@ import dev.mediaremote.camera.Save
 import dev.mediaremote.camera.SaveState
 import dev.mediaremote.camera.SavedRecordings
 import dev.mediaremote.camera.without
+import dev.mediaremote.data.ToastAction
 import dev.mediaremote.service.SaveService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
@@ -77,6 +68,7 @@ import java.io.IOException
 
 private const val POSITION_MS = 250L
 private const val STALLED_CHECKS = 4
+private const val UNDO_TOAST = "undo"
 private const val UNDO_MS = 5_000L
 
 @Composable
@@ -116,7 +108,13 @@ internal fun RecordingsScreen(app: App, uid: String, deviceId: String, onBack: (
     var undoable by remember(client) { mutableStateOf(emptySet<Long>()) }
     var deleted by remember(client) { mutableStateOf(emptySet<Long>()) }
     LaunchedEffect(undoable) {
-        if (undoable.isEmpty()) return@LaunchedEffect
+        if (undoable.isEmpty()) return@LaunchedEffect app.toasts.dismiss(UNDO_TOAST)
+        app.toasts.show(
+            if (undoable.size == 1) "Recording deleted" else "${undoable.size} recordings deleted",
+            key = UNDO_TOAST,
+            icon = R.drawable.ic_delete,
+            action = ToastAction("Undo") { undoable = emptySet() },
+        )
         delay(UNDO_MS)
         val going = undoable
         deleted = deleted + going
@@ -126,13 +124,14 @@ internal fun RecordingsScreen(app: App, uid: String, deviceId: String, onBack: (
             } catch (e: IOException) {
                 Log.w("RecordingsScreen", "Could not delete", e)
                 deleted = deleted - going
-                problem = "Could not delete from the camera device. Try again."
+                app.toasts.problem("Could not delete from the camera device. Try again.")
             }
         }
         undoable = emptySet()
     }
     LifecycleStartEffect(client) {
         onStopOrDispose {
+            app.toasts.dismiss(UNDO_TOAST)
             val going = undoable
             if (going.isEmpty()) return@onStopOrDispose
             deleted = deleted + going
@@ -150,14 +149,13 @@ internal fun RecordingsScreen(app: App, uid: String, deviceId: String, onBack: (
         title = "Recordings",
         onBack = onBack,
         scroll = scroll,
-        overlay = { UndoBar(undoable.size, Modifier.align(Alignment.BottomCenter)) { undoable = emptySet() } },
     ) {
         list?.firstOrNull { it.id == playing }?.let { recording ->
             Player(client, recording, status) { playing = null }
         }
         when {
-            list == null -> GlassPanel { Text(status ?: "Loading…", style = MaterialTheme.typography.bodyLarge) }
-            list.isEmpty() -> GlassPanel {
+            list == null -> Panel { Text(status ?: "Loading…", style = MaterialTheme.typography.bodyLarge) }
+            list.isEmpty() -> Panel {
                 Text("No recordings yet", style = MaterialTheme.typography.titleMedium)
                 Note("Tap Record while the camera is on. A recording appears here once it has finished.")
             }
@@ -179,7 +177,7 @@ internal fun RecordingsScreen(app: App, uid: String, deviceId: String, onBack: (
                             undoable = undoable + recording.id
                         },
                     ) { slideAway ->
-                        GlassRow(
+                        PanelRow(
                             icon = if (recording.id == playing) R.drawable.ic_sound else R.drawable.ic_play,
                             title = started(recording),
                             body = details(recording, save, isHere),
@@ -220,31 +218,6 @@ internal fun RecordingsScreen(app: App, uid: String, deviceId: String, onBack: (
             },
             dismissButton = { TextButton(onClick = { asking = null }) { Text("Not now") } },
         )
-    }
-}
-
-@Composable
-private fun UndoBar(count: Int, modifier: Modifier, onUndo: () -> Unit) {
-    var shown by remember { mutableIntStateOf(count) }
-    if (count > 0) shown = count
-    AnimatedVisibility(
-        count > 0,
-        modifier.safeDrawingPadding().padding(Space.two).widthIn(max = MAX_CONTENT_WIDTH),
-        enter = slideInVertically { it } + fadeIn(),
-        exit = slideOutVertically { it } + fadeOut(),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(Ink).glass(layer = Glass.CONTROL)
-                .padding(start = Space.two, end = Space.one).semantics { liveRegion = LiveRegionMode.Polite },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                if (shown == 1) "Recording deleted" else "$shown recordings deleted",
-                Modifier.weight(1f).padding(vertical = Space.two),
-                style = MaterialTheme.typography.bodyLarge,
-            )
-            TextButton(onClick = onUndo) { Text("Undo") }
-        }
     }
 }
 
@@ -311,7 +284,7 @@ private fun Player(client: RecordingsClient, recording: Recording, status: Strin
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
 
-    GlassPanel {
+    Panel {
         Box(
             Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(MaterialTheme.shapes.medium).background(Ink),
             contentAlignment = Alignment.Center,
@@ -329,7 +302,7 @@ private fun Player(client: RecordingsClient, recording: Recording, status: Strin
                     Modifier.align(Alignment.TopStart).padding(Space.one),
                 )
             }
-            GlassButton(
+            RoundButton(
                 R.drawable.ic_close,
                 "Close the video",
                 Modifier.align(Alignment.TopEnd).padding(Space.one),
@@ -341,7 +314,7 @@ private fun Player(client: RecordingsClient, recording: Recording, status: Strin
             horizontalArrangement = Arrangement.spacedBy(Space.one),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlassButton(
+            RoundButton(
                 if (state.playing) R.drawable.ic_pause else R.drawable.ic_play,
                 if (state.playing) "Pause" else "Play",
                 enabled = state.ready || state.failed,

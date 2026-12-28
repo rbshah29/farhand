@@ -15,7 +15,7 @@ import dev.mediaremote.data.MAX_NAME_LENGTH
 @Composable
 internal fun RenameButton(name: String, onRename: (String) -> Unit) {
     var draft by rememberSaveable { mutableStateOf<String?>(null) }
-    GlassRow(R.drawable.ic_edit, name, "Rename") { draft = name }
+    PanelRow(R.drawable.ic_edit, name, "Rename") { draft = name }
     val text = draft ?: return
     AlertDialog(
         onDismissRequest = { draft = null },

@@ -16,6 +16,8 @@ import java.util.UUID
 
 private val Context.store by preferencesDataStore("settings")
 
+enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
+
 class Settings(private val context: Context) {
     private val deviceIdKey = stringPreferencesKey("device_id")
     private val previousIdKey = stringPreferencesKey("previous_device_id")
@@ -32,6 +34,15 @@ class Settings(private val context: Context) {
     private val watchedBatteriesKey = stringSetPreferencesKey("watched_batteries")
     private val remoteDeviceKey = stringPreferencesKey("remote_device")
     private val remoteNotificationKey = booleanPreferencesKey("remote_notification")
+    private val themeKey = stringPreferencesKey("theme")
+
+    val theme: Flow<ThemeMode> = context.store.data
+        .map { prefs -> ThemeMode.entries.firstOrNull { it.name == prefs[themeKey] } ?: ThemeMode.SYSTEM }
+        .distinctUntilChanged()
+
+    suspend fun setTheme(value: ThemeMode) {
+        context.store.edit { it[themeKey] = value.name }
+    }
 
     val controllable: Flow<Boolean> = context.store.data.map { it[controllableKey] ?: false }
 

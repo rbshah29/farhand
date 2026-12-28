@@ -17,6 +17,7 @@ class CameraHost(
     front: Boolean,
     val canHear: Boolean,
     sound: Boolean,
+    onSaved: () -> Unit = {},
     onMotion: () -> Unit,
 ) {
     val preview = SwitchSink()
@@ -50,7 +51,7 @@ class CameraHost(
     private val audioSource = if (canHear) rtc.factory.createAudioSource(roomSound()) else null
     private val audio = audioSource?.let { rtc.factory.createAudioTrack("audio", it) }
     private val motion = MotionSink(onMotion)
-    val recorder = CameraRecorder(context, rtc, frames, soundFlow)
+    val recorder = CameraRecorder(context, rtc, frames, soundFlow, onSaved = onSaved)
     private var capturer: CameraVideoCapturer? = null
 
     init {

@@ -39,6 +39,11 @@ object Permissions {
     fun canFilm(context: Context): Boolean =
         context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
+    fun canHear(context: Context): Boolean =
+        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    fun canCoverScreen(context: Context): Boolean = Settings.canDrawOverlays(context)
+
     fun forCamera(sound: Boolean): Array<String> = buildList {
         add(Manifest.permission.CAMERA)
         if (sound) add(Manifest.permission.RECORD_AUDIO)

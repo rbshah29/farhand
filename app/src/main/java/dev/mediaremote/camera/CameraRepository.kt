@@ -54,6 +54,7 @@ class CameraRepository {
                 zoom = doc.getLong("zoom")?.toInt() ?: 1,
                 mostZoom = doc.getLong("mostZoom")?.toInt() ?: 0,
                 recordingLink = doc.getLong("recordingLink")?.toInt() ?: 0,
+                savedAtMs = doc.getTimestamp("savedAt", ESTIMATE)?.toDate()?.time,
             )
         }
 
@@ -81,6 +82,8 @@ class CameraRepository {
 
     fun publishRecording(uid: String, deviceId: String, on: Boolean, problem: String?) =
         write(uid, deviceId, "recording" to on, "recordingProblem" to problem)
+
+    fun publishSaved(uid: String, deviceId: String) = write(uid, deviceId, "savedAt" to FieldValue.serverTimestamp())
 
     fun publishOff(uid: String, deviceId: String, byRemote: Boolean) =
         write(uid, deviceId, "on" to false, "offByRemote" to byRemote, "problem" to null, "recording" to false, "light" to false)

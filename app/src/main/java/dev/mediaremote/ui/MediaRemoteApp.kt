@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -38,7 +39,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun MediaRemoteApp(app: App, openRemote: Boolean, openCamera: String?, onOpened: () -> Unit) {
-    FarhandTheme {
+    RevealingTheme(app.settings) {
         if (app.firebaseReady) SignedInGate(app, openRemote, openCamera, onOpened) else NotConfigured()
     }
 }
@@ -96,11 +97,12 @@ private fun LoginScreen(app: App) {
 }
 
 private const val HERO_SHARE = 0.5f
-private const val SCREEN_DEVICES = "devices"
+private const val SCREEN_MAIN = "devices"
 private const val SCREEN_SETUP = "setup"
 private const val SCREEN_ADD_TV = "add_tv"
 private const val SCREEN_CAMERA = "camera"
 private const val CAMERA_PREFIX = "camera:"
+private const val CAMERA_TAB_PREFIX = "camera_tab:"
 private const val RECORDINGS_PREFIX = "recordings:"
 private const val TV_PREFIX = "tv:"
 
@@ -108,9 +110,14 @@ private const val TV_PREFIX = "tv:"
 private fun Home(app: App, uid: String, openRemote: Boolean, openCamera: String?, onOpened: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var screen by rememberSaveable(uid) { mutableStateOf(SCREEN_DEVICES) }
-    BackHandler(enabled = screen != SCREEN_DEVICES) {
-        screen = if (screen.startsWith(RECORDINGS_PREFIX)) screen.removePrefix(RECORDINGS_PREFIX) else SCREEN_DEVICES
+    var screen by rememberSaveable(uid) { mutableStateOf(SCREEN_MAIN) }
+    var tab by rememberSaveable(uid) { mutableStateOf(MainTab.DASHBOARD) }
+    BackHandler(enabled = screen != SCREEN_MAIN || tab != MainTab.DASHBOARD) {
+        when {
+            screen == SCREEN_MAIN -> tab = MainTab.DASHBOARD
+            screen.startsWith(RECORDINGS_PREFIX) -> screen = CAMERA_TAB_PREFIX + screen.removePrefix(RECORDINGS_PREFIX)
+            else -> screen = SCREEN_MAIN
+        }
     }
 
     LaunchedEffect(openRemote) {
@@ -136,59 +143,89 @@ private fun Home(app: App, uid: String, openRemote: Boolean, openCamera: String?
     }
 
     AskForCameraAccess(app)
+    RecordingToasts(app, uid)
+
+    fun signOut() {
+        scope.launch {
+            RemoteService.stop(context)
+            app.settings.setRemoteDevice(null)
+            app.settings.setCallDevice(null)
+            app.settings.setHeldDevice(null)
+            RemoteWidget.show(context, null)
+            CameraService.stop(context)
+            WatchService.stop(context)
+            SaveService.stop(context)
+            app.settings.clearAlerts()
+            app.settings.resetCameraAccess()
+            CommandService.stop(context, uid)
+            app.settings.setControllable(false)
+            app.auth.signOut()
+        }
+    }
 
     val current = screen
-    when {
-        current == SCREEN_DEVICES -> DeviceListScreen(
-            app = app,
-            uid = uid,
-            onOpen = { screen = it },
-            onOpenTv = { screen = TV_PREFIX + it },
-            onAddTv = { screen = SCREEN_ADD_TV },
-            onUseAsCamera = { screen = SCREEN_CAMERA },
-            onSetup = { screen = SCREEN_SETUP },
-            onSignOut = {
-                scope.launch {
-                    RemoteService.stop(context)
-                    app.settings.setRemoteDevice(null)
-                    app.settings.setCallDevice(null)
-                    app.settings.setHeldDevice(null)
-                    RemoteWidget.show(context, null)
-                    CameraService.stop(context)
-                    WatchService.stop(context)
-                    SaveService.stop(context)
-                    app.settings.clearAlerts()
-                    app.settings.resetCameraAccess()
-                    CommandService.stop(context, uid)
-                    app.settings.setControllable(false)
-                    app.auth.signOut()
+    WithTabs(tab.takeIf { current == SCREEN_MAIN }, onSelect = { tab = it }) {
+        when {
+            current == SCREEN_MAIN -> {
+                val overview = rememberOverview(app, uid)
+                when (tab) {
+                    MainTab.DASHBOARD -> DashboardScreen(app, uid, overview, onDevices = { tab = MainTab.DEVICES }) { id, start ->
+                        screen = if (start == RemoteStart.CAMERA) CAMERA_TAB_PREFIX + id else id
+                    }
+                    MainTab.DEVICES -> DeviceListScreen(
+                        app = app,
+                        uid = uid,
+                        overview = overview,
+                        onOpen = { screen = it },
+                        onOpenTv = { screen = TV_PREFIX + it },
+                        onAddTv = { screen = SCREEN_ADD_TV },
+                    )
+                    MainTab.SETTINGS -> SettingsScreen(
+                        app = app,
+                        uid = uid,
+                        thisDevice = overview.thisDevice,
+                        onSetup = { screen = SCREEN_SETUP },
+                        onUseAsCamera = { screen = SCREEN_CAMERA },
+                        onSignOut = ::signOut,
+                    )
                 }
-            },
-        )
-        current == SCREEN_SETUP -> SetupScreen(app, uid, onBack = { screen = SCREEN_DEVICES })
-        current == SCREEN_ADD_TV -> AddTvScreen(
-            tvs = app.tvs,
-            onPaired = { screen = TV_PREFIX + it },
-            onBack = { screen = SCREEN_DEVICES },
-        )
-        current == SCREEN_CAMERA -> CameraScreen(app, onBack = { screen = SCREEN_DEVICES })
-        current.startsWith(TV_PREFIX) -> TvRemoteScreen(
-            tvs = app.tvs,
-            tvId = current.removePrefix(TV_PREFIX),
-            onBack = { screen = SCREEN_DEVICES },
-        )
-        current.startsWith(RECORDINGS_PREFIX) -> {
-            val deviceId = current.removePrefix(RECORDINGS_PREFIX)
-            RecordingsScreen(app, uid, deviceId, onBack = { screen = deviceId })
+            }
+            current == SCREEN_SETUP -> SetupScreen(app, onBack = { screen = SCREEN_MAIN })
+            current == SCREEN_ADD_TV -> AddTvScreen(
+                tvs = app.tvs,
+                onPaired = {
+                    app.toasts.done("TV paired", icon = R.drawable.ic_tv)
+                    screen = TV_PREFIX + it
+                },
+                onBack = { screen = SCREEN_MAIN },
+            )
+            current == SCREEN_CAMERA -> CameraScreen(app, onBack = { screen = SCREEN_MAIN })
+            current.startsWith(TV_PREFIX) -> TvRemoteScreen(
+                tvs = app.tvs,
+                tvId = current.removePrefix(TV_PREFIX),
+                onBack = { screen = SCREEN_MAIN },
+            )
+            current.startsWith(RECORDINGS_PREFIX) -> {
+                val deviceId = current.removePrefix(RECORDINGS_PREFIX)
+                RecordingsScreen(app, uid, deviceId, onBack = { screen = CAMERA_TAB_PREFIX + deviceId })
+            }
+            else -> {
+                val deviceId = current.removePrefix(CAMERA_PREFIX).removePrefix(CAMERA_TAB_PREFIX)
+                RemoteScreen(
+                    app = app,
+                    uid = uid,
+                    deviceId = deviceId,
+                    start = when {
+                        current.startsWith(CAMERA_PREFIX) -> RemoteStart.WATCH
+                        current.startsWith(CAMERA_TAB_PREFIX) -> RemoteStart.CAMERA
+                        else -> RemoteStart.MEDIA
+                    },
+                    onRecordings = { screen = RECORDINGS_PREFIX + deviceId },
+                    onBack = { screen = SCREEN_MAIN },
+                )
+            }
         }
-        else -> RemoteScreen(
-            app = app,
-            uid = uid,
-            deviceId = current.removePrefix(CAMERA_PREFIX),
-            openCamera = current.startsWith(CAMERA_PREFIX),
-            onRecordings = { screen = RECORDINGS_PREFIX + current.removePrefix(CAMERA_PREFIX) },
-            onBack = { screen = SCREEN_DEVICES },
-        )
+        ToastStack(app.toasts, Modifier.align(Alignment.BottomCenter))
     }
 }
 
