@@ -3,6 +3,7 @@ package dev.mediaremote.data
 enum class CommandType(val wire: String) {
     PLAY("play"),
     PAUSE("pause"),
+    PAUSE_ALL("pause_all"),
     TOGGLE("toggle"),
     NEXT("next"),
     PREVIOUS("prev"),
@@ -29,6 +30,8 @@ enum class CommandType(val wire: String) {
         fun fromWire(value: String?): CommandType? = entries.firstOrNull { it.wire == value }
     }
 }
+
+const val UNSUPPORTED_COMMAND = "This device does not support that command"
 
 data class Command(
     val id: String,

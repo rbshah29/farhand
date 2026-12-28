@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -22,6 +23,9 @@ import dev.mediaremote.R
 import dev.mediaremote.camera.CameraEvent
 import dev.mediaremote.camera.CameraStatus
 import dev.mediaremote.camera.CameraWatch
+import dev.mediaremote.data.Battery
+import dev.mediaremote.data.BatteryEvent
+import dev.mediaremote.data.BatteryWatch
 import dev.mediaremote.data.HEARTBEAT_MS
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,9 +34,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -83,11 +90,18 @@ class WatchService : Service() {
                 delay(HEARTBEAT_MS)
             }
         }
-        combine(app.auth.user, app.settings.watchedCameras) { user, watched -> user?.uid to watched }
-            .collectLatest { (uid, watched) ->
-                if (uid == null || watched.isEmpty()) return@collectLatest stopSelf()
-                coroutineScope { watched.forEach { launch { watch(uid, it) } } }
+        combine(app.auth.user, app.settings.watchedCameras, app.settings.watchedBatteries) { user, cameras, batteries ->
+            Triple(user?.uid, cameras, batteries)
+        }.collectLatest { (uid, cameras, batteries) ->
+            if (uid == null || (cameras.isEmpty() && batteries.isEmpty())) return@collectLatest stopSelf()
+            coroutineScope {
+                cameras.forEach { launch { watch(uid, it) } }
+                batteries.forEach { id ->
+                    launch { watchBattery(uid, id, app.states.observe(uid, id).map { it.battery }) }
+                    launch { watchBattery(uid, id, app.cameras.observeBattery(uid, id)) }
+                }
             }
+        }
     }
 
     private suspend fun watch(uid: String, deviceId: String) {
@@ -98,16 +112,56 @@ class WatchService : Service() {
                 delay(HEARTBEAT_MS)
             }
         }
-        val name = app.devices.observe(uid).map { list -> list.firstOrNull { it.id == deviceId }?.name ?: "Camera" }
-            .catch { emit("Camera") }
-        val status = app.cameras.observe(uid, deviceId).retryWhen { cause, _ ->
-            Log.w(TAG, "Camera listener failed, retrying", cause)
-            delay(RETRY_MS)
-            true
-        }
-        combine(status, name, ticks) { current, label, _ -> current to label }.collect { (current, label) ->
+        val status = app.cameras.observe(uid, deviceId).retrying()
+        combine(status, name(uid, deviceId, "Camera"), ticks) { current, label, _ -> current to label }.collect { (current, label) ->
             watch.update(current, System.currentTimeMillis()).forEach { alert(deviceId, label, it, current) }
         }
+    }
+
+    private suspend fun watchBattery(uid: String, deviceId: String, battery: Flow<Battery?>) {
+        val watch = BatteryWatch()
+        combine(battery.retrying().filterNotNull().distinctUntilChanged(), name(uid, deviceId, "Your device"), ::Pair)
+            .collect { (current, label) ->
+                watch.update(current)?.let { alert(deviceId, label, it, current) }
+            }
+    }
+
+    private fun name(uid: String, deviceId: String, fallback: String): Flow<String> = app.devices.observe(uid)
+        .map { list -> list.firstOrNull { it.id == deviceId }?.name ?: fallback }
+        .catch { emit(fallback) }
+        .distinctUntilChanged()
+
+    private fun <T> Flow<T>.retrying(): Flow<T> = retryWhen { cause, _ ->
+        Log.w(TAG, "Listener failed, retrying", cause)
+        delay(RETRY_MS)
+        true
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun alert(deviceId: String, name: String, event: BatteryEvent, battery: Battery) {
+        val manager = NotificationManagerCompat.from(this)
+        if (event == BatteryEvent.FINE) return manager.cancel(deviceId, BATTERY_ID)
+        if (!manager.areNotificationsEnabled()) return
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(BATTERY_CHANNEL_ID, "Battery alerts", NotificationManager.IMPORTANCE_HIGH),
+        )
+        val low = event == BatteryEvent.LOW
+        manager.notify(
+            deviceId, BATTERY_ID,
+            NotificationCompat.Builder(this, BATTERY_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_battery)
+                .setContentTitle(if (low) "$name is at ${battery.percent}%" else "$name is fully charged")
+                .setContentText(if (low) "Plug it in soon" else "You can unplug it")
+                .setContentIntent(
+                    PendingIntent.getActivity(
+                        this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+                    ),
+                )
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .build(),
+        )
     }
 
     @SuppressLint("MissingPermission")
@@ -142,11 +196,11 @@ class WatchService : Service() {
 
     private fun notification(): Notification {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Waiting for camera alerts", NotificationManager.IMPORTANCE_MIN),
+            NotificationChannel(CHANNEL_ID, "Waiting for alerts", NotificationManager.IMPORTANCE_MIN),
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_camera)
-            .setContentTitle("Waiting for camera alerts")
+            .setContentTitle("Waiting for alerts")
             .setOngoing(true)
             .build()
     }
@@ -158,10 +212,13 @@ class WatchService : Service() {
         private const val NOTIFICATION_ID = 7
         private const val MOTION_ID = 8
         private const val STATUS_ID = 9
+        private const val BATTERY_CHANNEL_ID = "battery_alerts"
+        private const val BATTERY_ID = 11
         private const val RETRY_MS = 10_000L
 
         suspend fun startIfNeeded(app: App) {
-            if (!app.firebaseReady || app.auth.uid == null || app.settings.watchedCameras.first().isEmpty()) return
+            if (!app.firebaseReady || app.auth.uid == null) return
+            if (app.settings.watchedCameras.first().isEmpty() && app.settings.watchedBatteries.first().isEmpty()) return
             try {
                 ContextCompat.startForegroundService(app, Intent(app, WatchService::class.java))
             } catch (e: IllegalStateException) {

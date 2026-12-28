@@ -23,6 +23,7 @@ import dev.mediaremote.MainActivity
 import dev.mediaremote.R
 import dev.mediaremote.data.Command
 import dev.mediaremote.data.HEARTBEAT_MS
+import dev.mediaremote.data.UNSUPPORTED_COMMAND
 import dev.mediaremote.data.isExpired
 import dev.mediaremote.executor.CommandException
 import dev.mediaremote.executor.CommandExecutor
@@ -165,7 +166,7 @@ class CommandService : Service() {
 
     private suspend fun execute(uid: String, deviceId: String, command: Command) {
         val error = try {
-            val type = command.type ?: throw CommandException("This device does not support that command")
+            val type = command.type ?: throw CommandException(UNSUPPORTED_COMMAND)
             if (isExpired(command.createdAtMs, System.currentTimeMillis())) {
                 throw CommandException("Arrived too late, so it was skipped")
             }

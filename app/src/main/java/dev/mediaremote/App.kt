@@ -5,6 +5,7 @@ import com.google.firebase.FirebaseApp
 import dev.mediaremote.camera.CameraHost
 import dev.mediaremote.camera.CameraRepository
 import dev.mediaremote.camera.Rtc
+import dev.mediaremote.camera.Save
 import dev.mediaremote.data.AuthRepository
 import dev.mediaremote.data.CommandRepository
 import dev.mediaremote.data.DeviceRepository
@@ -22,7 +23,9 @@ class App : Application() {
     val ringing = MutableStateFlow<String?>(null)
 
     val camera = MutableStateFlow<CameraHost?>(null)
-    val blackScreen = MutableStateFlow(false)
+    val cover = MutableStateFlow<ScreenCover?>(null)
+
+    val saves = MutableStateFlow<List<Save>>(emptyList())
 
     val firebaseReady: Boolean by lazy { FirebaseApp.getApps(this).isNotEmpty() }
 

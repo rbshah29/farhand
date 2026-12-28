@@ -17,7 +17,15 @@ data class CameraStatus(
     val recordingProblem: String? = null,
     val seenAtMs: Long? = null,
     val motionAtMs: Long? = null,
+    val light: Boolean = false,
+    val zoom: Int = 1,
+    val mostZoom: Int = 0,
+    val recordingLink: Int = 0,
 ) {
+    val sharesRecordings: Boolean get() = recordingLink > 0
+
+    val canDeleteRecordings: Boolean get() = recordingLink >= LINK_WITH_DELETE
+
     fun isLive(nowMs: Long): Boolean = on && isFresh(nowMs)
 
     fun isReady(nowMs: Long): Boolean = ready && isFresh(nowMs)

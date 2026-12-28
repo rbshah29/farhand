@@ -23,12 +23,25 @@ internal object Space {
 
 internal val Ink = Color(0xFF0B0C0F)
 internal val Recording = Color(0xFFFF5A52)
-private val Sky = Color(0xFF9DB9FF)
+internal val Accent = Color(0xFF9DB9FF)
 private val Raised = Color(0xFF181A20)
 private val RaisedMore = Color(0xFF20232B)
 
+internal data class Lights(val key: Color, val fill: Color, val rim: Color) {
+    companion object {
+        val Default = Lights(key = Color(0xFF7C8294), fill = Color(0xFF3A5CBE), rim = Color(0xFF5A6078))
+    }
+}
+
+internal data class Sky(val light: Color, val hint: Color)
+
+internal val Night = Sky(light = Color(0xFF6A6C75), hint = Color(0xFF4A4B52))
+internal val Dawn = Sky(light = Color(0xFFE8792F), hint = Color(0xFF8A4A86))
+internal val Day = Sky(light = Color(0xFF3E9BDC), hint = Color(0xFFE8873A))
+internal val Dusk = Sky(light = Color(0xFFC05F7C), hint = Color(0xFF5A4AB0))
+
 private val Colors = darkColorScheme(
-    primary = Sky,
+    primary = Accent,
     onPrimary = Color(0xFF0B1F4D),
     primaryContainer = Color(0xFF26407F),
     onPrimaryContainer = Color(0xFFDCE5FF),

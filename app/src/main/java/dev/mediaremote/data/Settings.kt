@@ -29,6 +29,7 @@ class Settings(private val context: Context) {
     private val cameraAskedKey = booleanPreferencesKey("camera_asked")
     private val cameraFrontKey = booleanPreferencesKey("camera_front")
     private val watchedCamerasKey = stringSetPreferencesKey("watched_cameras")
+    private val watchedBatteriesKey = stringSetPreferencesKey("watched_batteries")
     private val remoteDeviceKey = stringPreferencesKey("remote_device")
     private val remoteNotificationKey = booleanPreferencesKey("remote_notification")
 
@@ -115,8 +116,21 @@ class Settings(private val context: Context) {
         }
     }
 
-    suspend fun clearWatchedCameras() {
-        context.store.edit { it.remove(watchedCamerasKey) }
+    val watchedBatteries: Flow<Set<String>> =
+        context.store.data.map { it[watchedBatteriesKey].orEmpty() }.distinctUntilChanged()
+
+    suspend fun setBatteryWatched(deviceId: String, watched: Boolean) {
+        context.store.edit {
+            val current = it[watchedBatteriesKey].orEmpty()
+            it[watchedBatteriesKey] = if (watched) current + deviceId else current - deviceId
+        }
+    }
+
+    suspend fun clearAlerts() {
+        context.store.edit {
+            it.remove(watchedCamerasKey)
+            it.remove(watchedBatteriesKey)
+        }
     }
 
     suspend fun deviceId(): String =

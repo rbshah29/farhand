@@ -1,8 +1,14 @@
 package dev.mediaremote.camera
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import org.webrtc.DataChannel
@@ -20,13 +26,17 @@ import org.webrtc.SessionDescription
 import org.webrtc.VideoSink
 import org.webrtc.VideoTrack
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 class Peer(factory: PeerConnectionFactory, private val video: VideoSink? = null) {
     private val gathering = MutableStateFlow(IceGatheringState.NEW)
+    private val addresses = MutableStateFlow<List<String>>(emptyList())
     private val connectionState = MutableStateFlow(PeerConnectionState.NEW)
     val state: StateFlow<PeerConnectionState> = connectionState
+    private val wires = CopyOnWriteArrayList<Wire>()
+    val offeredWire = CompletableDeferred<Wire>()
 
     private val connection = factory.createPeerConnection(
         PeerConnection.RTCConfiguration(
@@ -35,11 +45,17 @@ class Peer(factory: PeerConnectionFactory, private val video: VideoSink? = null)
         Events(),
     ) ?: throw IOException("Could not create a connection")
 
-    suspend fun offer(): String {
+    fun openWire(): Wire = Wire(connection.createDataChannel("recordings", DataChannel.Init())).also { wires += it }
+
+    suspend fun offer(media: Boolean = true): String {
+        if (media) receiveMedia()
+        return describe { connection.createOffer(it, MediaConstraints()) }
+    }
+
+    private fun receiveMedia() {
         val receive = RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
         connection.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, receive)
         connection.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, receive)
-        return describe { connection.createOffer(it, MediaConstraints()) }
     }
 
     suspend fun answer(offer: String, tracks: List<MediaStreamTrack>): String {
@@ -62,13 +78,26 @@ class Peer(factory: PeerConnectionFactory, private val video: VideoSink? = null)
         }
     }
 
-    fun close() = connection.dispose()
+    fun close() {
+        wires.forEach { it.dispose() }
+        connection.dispose()
+    }
 
     private suspend fun describe(create: (SdpObserver) -> Unit): String {
         val description = await(create) ?: throw IOException("No description")
         await { connection.setLocalDescription(it, description) }
-        withTimeoutOrNull(GATHER_MS) { gathering.first { it == IceGatheringState.COMPLETE } }
+        withTimeoutOrNull(GATHER_MS) { awaitAddresses() }
         return connection.localDescription.description
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun awaitAddresses() {
+        combine(gathering, addresses) { state, found ->
+            state == IceGatheringState.COMPLETE && found.any { PUBLIC_ADDRESS in it }
+        }.mapLatest { ready ->
+            delay(SETTLE_MS)
+            ready
+        }.first { it }
     }
 
     private suspend fun await(start: (SdpObserver) -> Unit): SessionDescription? =
@@ -88,6 +117,8 @@ class Peer(factory: PeerConnectionFactory, private val video: VideoSink? = null)
             gathering.value = state
         }
 
+        override fun onIceCandidate(candidate: IceCandidate) = addresses.update { it + candidate.sdp }
+
         override fun onConnectionChange(state: PeerConnectionState) {
             connectionState.value = state
         }
@@ -97,20 +128,26 @@ class Peer(factory: PeerConnectionFactory, private val video: VideoSink? = null)
             if (track is VideoTrack && video != null) track.addSink(video)
         }
 
+        override fun onDataChannel(channel: DataChannel) {
+            val wire = Wire(channel)
+            wires += wire
+            offeredWire.complete(wire)
+        }
+
         override fun onSignalingChange(state: PeerConnection.SignalingState?) = Unit
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) = Unit
         override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
-        override fun onIceCandidate(candidate: IceCandidate?) = Unit
         override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) = Unit
         override fun onAddStream(stream: MediaStream?) = Unit
         override fun onRemoveStream(stream: MediaStream?) = Unit
-        override fun onDataChannel(channel: DataChannel?) = Unit
         override fun onRenegotiationNeeded() = Unit
     }
 
     private companion object {
         const val STUN_SERVER = "stun:stun.l.google.com:19302"
+        const val PUBLIC_ADDRESS = " typ srflx "
         const val GATHER_MS = 3_000L
+        const val SETTLE_MS = 250L
         const val RECOVERY_MS = 10_000L
         val LOST = setOf(PeerConnectionState.FAILED, PeerConnectionState.CLOSED)
     }

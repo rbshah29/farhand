@@ -73,10 +73,11 @@ internal fun GlassRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     dot: Color? = null,
+    lit: Boolean = false,
     trailing: @Composable () -> Unit = {},
     onClick: () -> Unit,
 ) = Row(
-    modifier.fillMaxWidth().alpha(if (enabled) 1f else DISABLED_ALPHA).glass()
+    modifier.fillMaxWidth().alpha(if (enabled) 1f else DISABLED_ALPHA).lit(lit).glass()
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(Space.two),
     horizontalArrangement = Arrangement.spacedBy(Space.two),
     verticalAlignment = Alignment.CenterVertically,

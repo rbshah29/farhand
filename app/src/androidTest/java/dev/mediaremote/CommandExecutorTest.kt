@@ -119,6 +119,13 @@ class CommandExecutorTest {
         waitFor("clamped seek") { "seek:100000" in received }
     }
 
+    @Test fun pauseAllStopsWhatIsPlaying() = onMain {
+        executor.execute(CommandType.PLAY, emptyMap())
+        waitFor("playing") { executor.state().nowPlaying?.isPlaying == true }
+        executor.execute(CommandType.PAUSE_ALL, emptyMap())
+        waitFor("paused") { executor.state().nowPlaying?.isPlaying == false }
+    }
+
     @Test fun toggleSwitchesBetweenPlayAndPause() = onMain {
         executor.execute(CommandType.TOGGLE, emptyMap())
         waitFor("playing") { executor.state().nowPlaying?.isPlaying == true }

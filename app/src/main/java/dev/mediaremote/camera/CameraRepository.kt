@@ -7,6 +7,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
+import dev.mediaremote.data.Battery
 import dev.mediaremote.data.db
 import dev.mediaremote.data.devicesCol
 import kotlinx.coroutines.flow.Flow
@@ -18,15 +19,19 @@ import kotlinx.coroutines.tasks.await
 
 data class Call(val id: String, val offer: String, val answered: Boolean, val createdAtMs: Long?)
 
+enum class Line(val collection: String) { LIVE("calls"), RECORDINGS("recordingCalls") }
+
 enum class CameraSwitch(val field: String) {
     POWER("wantPower"),
     RECORD("wantRecord"),
     FRONT("wantFront"),
     SOUND("wantSound"),
     BLACK_SCREEN("wantBlackScreen"),
+    LIGHT("wantLight"),
+    ZOOM("wantZoom"),
 }
 
-data class CameraRequest(val on: Boolean, val atMs: Long)
+data class CameraRequest(val on: Boolean, val atMs: Long, val level: Int = 0)
 
 class CameraRepository {
     fun observe(uid: String, deviceId: String): Flow<CameraStatus> =
@@ -45,8 +50,26 @@ class CameraRepository {
                 recordingProblem = doc.getString("recordingProblem"),
                 seenAtMs = doc.getTimestamp("seenAt", ESTIMATE)?.toDate()?.time,
                 motionAtMs = doc.getTimestamp("motionAt", ESTIMATE)?.toDate()?.time,
+                light = doc.getBoolean("light") ?: false,
+                zoom = doc.getLong("zoom")?.toInt() ?: 1,
+                mostZoom = doc.getLong("mostZoom")?.toInt() ?: 0,
+                recordingLink = doc.getLong("recordingLink")?.toInt() ?: 0,
             )
         }
+
+    fun observeBattery(uid: String, deviceId: String): Flow<Battery?> = cameraDoc(uid, deviceId).snapshots()
+        .map { doc ->
+            val percent = doc.getLong("battery.level") ?: return@map null
+            Battery(percent.toInt(), doc.getBoolean("battery.charging") ?: false)
+        }
+        .distinctUntilChanged()
+
+    fun publishBattery(uid: String, deviceId: String, battery: Battery) = write(
+        uid, deviceId, "battery" to mapOf("level" to battery.percent, "charging" to battery.charging),
+    )
+
+    fun publishLens(uid: String, deviceId: String, light: Boolean, zoom: Int, mostZoom: Int) =
+        write(uid, deviceId, "light" to light, "zoom" to zoom, "mostZoom" to mostZoom)
 
     fun publishOn(uid: String, deviceId: String, front: Boolean, sound: Boolean, canHear: Boolean, problem: String?) = write(
         uid, deviceId,
@@ -60,12 +83,13 @@ class CameraRepository {
         write(uid, deviceId, "recording" to on, "recordingProblem" to problem)
 
     fun publishOff(uid: String, deviceId: String, byRemote: Boolean) =
-        write(uid, deviceId, "on" to false, "offByRemote" to byRemote, "problem" to null, "recording" to false)
+        write(uid, deviceId, "on" to false, "offByRemote" to byRemote, "problem" to null, "recording" to false, "light" to false)
 
-    fun publishReady(uid: String, deviceId: String, ready: Boolean) = write(uid, deviceId, "ready" to ready)
+    fun publishReady(uid: String, deviceId: String, ready: Boolean) =
+        write(uid, deviceId, "ready" to ready, "recordingLink" to RECORDING_LINK_VERSION)
 
-    fun request(uid: String, deviceId: String, what: CameraSwitch, on: Boolean) {
-        val request = mapOf(what.field to mapOf("on" to on, "at" to FieldValue.serverTimestamp()))
+    fun request(uid: String, deviceId: String, what: CameraSwitch, on: Boolean, level: Int = 0) {
+        val request = mapOf(what.field to mapOf("on" to on, "level" to level, "at" to FieldValue.serverTimestamp()))
         cameraDoc(uid, deviceId).set(request, SetOptions.merge())
     }
 
@@ -73,7 +97,11 @@ class CameraRepository {
         .snapshots()
         .map { doc ->
             val at = doc.getTimestamp("${what.field}.at")?.toDate()?.time ?: return@map null
-            CameraRequest(on = doc.getBoolean("${what.field}.on") ?: false, atMs = at)
+            CameraRequest(
+                on = doc.getBoolean("${what.field}.on") ?: false,
+                atMs = at,
+                level = doc.getLong("${what.field}.level")?.toInt() ?: 0,
+            )
         }
         .distinctUntilChanged()
 
@@ -81,7 +109,7 @@ class CameraRepository {
 
     fun motion(uid: String, deviceId: String) = write(uid, deviceId, "motionAt" to FieldValue.serverTimestamp())
 
-    fun calls(uid: String, deviceId: String): Flow<List<Call>> = callsCol(uid, deviceId).snapshots().map { snapshot ->
+    fun calls(uid: String, deviceId: String, line: Line): Flow<List<Call>> = callsCol(uid, deviceId, line).snapshots().map { snapshot ->
         snapshot.documents.mapNotNull { doc ->
             Call(
                 id = doc.id,
@@ -92,28 +120,28 @@ class CameraRepository {
         }
     }
 
-    suspend fun call(uid: String, deviceId: String, offer: String): String {
-        val ref = callsCol(uid, deviceId).document()
+    suspend fun call(uid: String, deviceId: String, line: Line, offer: String): String {
+        val ref = callsCol(uid, deviceId, line).document()
         val data = mapOf("offer" to offer, "createdAt" to FieldValue.serverTimestamp())
         db.runTransaction { it.set(ref, data); null }.await()
         return ref.id
     }
 
-    suspend fun awaitAnswer(uid: String, deviceId: String, callId: String): String =
-        callsCol(uid, deviceId).document(callId).snapshots().mapNotNull { it.getString("answer") }.first()
+    suspend fun awaitAnswer(uid: String, deviceId: String, line: Line, callId: String): String =
+        callsCol(uid, deviceId, line).document(callId).snapshots().mapNotNull { it.getString("answer") }.first()
 
-    fun answer(uid: String, deviceId: String, callId: String, answer: String) {
-        callsCol(uid, deviceId).document(callId).update("answer", answer)
+    fun answer(uid: String, deviceId: String, line: Line, callId: String, answer: String) {
+        callsCol(uid, deviceId, line).document(callId).update("answer", answer)
     }
 
-    fun hangUp(uid: String, deviceId: String, callId: String) {
-        callsCol(uid, deviceId).document(callId).delete()
+    fun hangUp(uid: String, deviceId: String, line: Line, callId: String) {
+        callsCol(uid, deviceId, line).document(callId).delete()
     }
 
     suspend fun remove(uid: String, deviceId: String) {
-        val calls = callsCol(uid, deviceId).get(Source.SERVER).await()
+        val calls = Line.entries.flatMap { callsCol(uid, deviceId, it).get(Source.SERVER).await().documents }
         db.runBatch { batch ->
-            calls.documents.forEach { batch.delete(it.reference) }
+            calls.forEach { batch.delete(it.reference) }
             batch.delete(cameraDoc(uid, deviceId))
         }.await()
     }
@@ -125,8 +153,8 @@ class CameraRepository {
     private fun cameraDoc(uid: String, deviceId: String): DocumentReference =
         devicesCol(uid).document(deviceId).collection("state").document("camera")
 
-    private fun callsCol(uid: String, deviceId: String): CollectionReference =
-        devicesCol(uid).document(deviceId).collection("calls")
+    private fun callsCol(uid: String, deviceId: String, line: Line): CollectionReference =
+        devicesCol(uid).document(deviceId).collection(line.collection)
 
     private companion object {
         val ESTIMATE = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE

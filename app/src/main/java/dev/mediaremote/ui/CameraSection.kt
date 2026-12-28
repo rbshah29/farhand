@@ -3,6 +3,7 @@ package dev.mediaremote.ui
 import android.Manifest
 import android.os.Build
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -10,7 +11,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,6 +49,10 @@ import dev.mediaremote.R
 import dev.mediaremote.camera.CameraStatus
 import dev.mediaremote.camera.CameraSwitch
 import dev.mediaremote.camera.CameraViewer
+import dev.mediaremote.camera.PHOTO_FOLDER
+import dev.mediaremote.camera.nextZoom
+import dev.mediaremote.camera.savePhoto
+import dev.mediaremote.camera.snapshot
 import dev.mediaremote.service.WatchService
 import dev.mediaremote.util.Permissions
 import kotlinx.coroutines.delay
@@ -53,9 +60,17 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
 private const val TURN_ON_TIMEOUT_MS = 20_000L
+private const val CONTROLS_IN_ROW = 4
 
 @Composable
-internal fun CameraSection(app: App, uid: String, deviceId: String, watching: Boolean, onWatch: (Boolean) -> Unit) {
+internal fun CameraSection(
+    app: App,
+    uid: String,
+    deviceId: String,
+    watching: Boolean,
+    onRecordings: () -> Unit,
+    onWatch: (Boolean) -> Unit,
+) {
     var message by remember(deviceId) { mutableStateOf<String?>(null) }
     var turningOn by remember(deviceId) { mutableStateOf(false) }
     val camera by remember(uid, deviceId) {
@@ -114,6 +129,10 @@ internal fun CameraSection(app: App, uid: String, deviceId: String, watching: Bo
                 canHear = status.canHear,
                 black = status.blackScreen,
                 recording = status.recording,
+                light = status.light,
+                zoom = status.zoom,
+                mostZoom = status.mostZoom,
+                onZoom = { app.cameras.request(uid, deviceId, CameraSwitch.ZOOM, on = true, level = it) },
                 onChange = { what, on -> app.cameras.request(uid, deviceId, what, on) },
                 onOff = { turn(false) },
             )
@@ -121,7 +140,15 @@ internal fun CameraSection(app: App, uid: String, deviceId: String, watching: Bo
             RecordingNote(status.recording, status.recordingProblem)
         }
         message?.let { Problem(it) }
-        AlertToggle(app, deviceId)
+        MovementToggle(app, deviceId)
+    }
+    if (status.sharesRecordings && (live || status.isReady(now))) {
+        GlassRow(
+            icon = R.drawable.ic_recordings,
+            title = "Recordings",
+            body = "Play them, or save them to this device",
+            onClick = onRecordings,
+        )
     }
 }
 
@@ -167,9 +194,13 @@ internal fun CameraControls(
     canHear: Boolean,
     black: Boolean,
     recording: Boolean,
+    light: Boolean,
+    zoom: Int,
+    mostZoom: Int,
+    onZoom: (Int) -> Unit,
     onChange: (CameraSwitch, Boolean) -> Unit,
     onOff: () -> Unit,
-) = Row(Modifier.fillMaxWidth()) {
+) = FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = if (mostZoom > 0) CONTROLS_IN_ROW else CONTROLS_IN_ROW + 1) {
     val cell = Modifier.weight(1f)
     Action(R.drawable.ic_record, if (recording) "Stop" else "Record", cell, on = recording, accent = Recording) {
         onChange(CameraSwitch.RECORD, !recording)
@@ -178,8 +209,13 @@ internal fun CameraControls(
     Action(if (sound) R.drawable.ic_mic else R.drawable.ic_mic_off, "Sound", cell, enabled = canHear, on = sound) {
         onChange(CameraSwitch.SOUND, !sound)
     }
+    if (mostZoom > 0) {
+        Action(R.drawable.ic_light, "Light", cell, on = light) { onChange(CameraSwitch.LIGHT, !light) }
+        Action(R.drawable.ic_zoom, "Zoom ${zoom}x", cell, enabled = mostZoom > 1) { onZoom(nextZoom(zoom, mostZoom)) }
+    }
     Action(R.drawable.ic_black_screen, "Black", cell, on = black) { onChange(CameraSwitch.BLACK_SCREEN, !black) }
     Action(R.drawable.ic_power, "Off", cell, onClick = onOff)
+    if (mostZoom > 0) Spacer(cell)
 }
 
 @Composable
@@ -207,13 +243,46 @@ private fun BoxScope.Live(app: App, uid: String, deviceId: String, camera: Camer
         if (trouble == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
         Modifier.align(Alignment.TopStart).padding(Space.one),
     )
+    if (trouble != null) return
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    GlassButton(
+        R.drawable.ic_snapshot,
+        "Take a photo",
+        Modifier.align(Alignment.BottomStart).padding(Space.one),
+        enabled = !saving,
+    ) {
+        saving = true
+        scope.launch {
+            val saved = viewer.picture.snapshot()?.let { savePhoto(context, it) } == true
+            val text = if (saved) "Photo saved in $PHOTO_FOLDER on this device" else "Could not save the photo"
+            Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+            saving = false
+        }
+    }
 }
 
 @Composable
-private fun AlertToggle(app: App, deviceId: String) {
+private fun MovementToggle(app: App, deviceId: String) {
+    val watched by app.settings.watchedCameras.collectAsStateWithLifecycle(initialValue = emptySet())
+    AlertToggle(app, "Movement alerts", "At most one a minute. Uses some battery.", deviceId in watched) {
+        app.settings.setCameraWatched(deviceId, it)
+    }
+}
+
+@Composable
+internal fun BatteryToggle(app: App, deviceId: String) {
+    val watched by app.settings.watchedBatteries.collectAsStateWithLifecycle(initialValue = emptySet())
+    AlertToggle(app, "Battery alerts", "At 15% and when fully charged.", deviceId in watched) {
+        app.settings.setBatteryWatched(deviceId, it)
+    }
+}
+
+@Composable
+private fun AlertToggle(app: App, title: String, body: String, on: Boolean, onSet: suspend (Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val watched by app.settings.watchedCameras.collectAsStateWithLifecycle(initialValue = emptySet())
     var resumes by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
         resumes++
@@ -221,11 +290,10 @@ private fun AlertToggle(app: App, deviceId: String) {
     }
     val canNotify = remember(resumes) { Permissions.canPostNotifications(context) }
     val exempt = remember(resumes) { Permissions.isBatteryExempt(context) }
-    val on = deviceId in watched
 
     fun set(value: Boolean) {
         scope.launch {
-            app.settings.setCameraWatched(deviceId, value)
+            onSet(value)
             WatchService.startIfNeeded(app)
         }
     }
@@ -235,8 +303,8 @@ private fun AlertToggle(app: App, deviceId: String) {
     }
 
     ToggleRow(
-        title = "Movement alerts",
-        body = "At most one a minute. Uses some battery.",
+        title = title,
+        body = body,
         checked = on && canNotify,
         enabled = true,
     ) { value ->

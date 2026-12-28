@@ -1,18 +1,26 @@
 package dev.mediaremote.remote
 
+import android.util.Log
+import com.google.firebase.firestore.FirebaseFirestoreException
 import dev.mediaremote.App
 import dev.mediaremote.data.CommandStatus
 import dev.mediaremote.data.CommandType
 import dev.mediaremote.data.Device
 import dev.mediaremote.data.DeviceState
+import dev.mediaremote.data.UNSUPPORTED_COMMAND
 import dev.mediaremote.data.appLabel
 import dev.mediaremote.data.isOnline
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 private const val REPLY_TIMEOUT_MS = 8_000L
@@ -38,6 +46,36 @@ suspend fun App.control(
     throw e
 } catch (_: Exception) {
     "Could not send. Check this device's connection."
+}
+
+suspend fun App.pauseEverywhere(uid: String, targets: List<Device>): String? = coroutineScope {
+    val failed = targets.map { device ->
+        async {
+            val error = control(uid, device.id, CommandType.PAUSE_ALL).let {
+                if (it == UNSUPPORTED_COMMAND) control(uid, device.id, CommandType.PAUSE) else it
+            }
+            device.name.takeIf { error != null }
+        }
+    }.awaitAll().filterNotNull()
+    if (failed.isEmpty()) null else "Could not pause ${failed.joinToString()}"
+}
+
+val DeviceState.isPlaying: Boolean get() = nowPlaying?.isPlaying == true || apps.any { it.isPlaying }
+
+fun DeviceState.playingLabel(): String? = nowPlaying?.let { playing ->
+    listOf(playing.title.ifEmpty { appLabel(playing.app) }, playing.artist).filter { it.isNotEmpty() }.joinToString(" · ")
+}
+
+fun App.observeStates(uid: String, deviceIds: List<String>): Flow<Map<String, DeviceState>> {
+    if (deviceIds.isEmpty()) return flowOf(emptyMap())
+    val each = deviceIds.map { id ->
+        states.observe(uid, id).map { id to it }.catch { cause ->
+            if (cause !is FirebaseFirestoreException) throw cause
+            Log.w("Remote", "Could not load what's playing", cause)
+            emit(id to DeviceState())
+        }
+    }
+    return combine(each) { it.toMap() }
 }
 
 data class RemoteSummary(

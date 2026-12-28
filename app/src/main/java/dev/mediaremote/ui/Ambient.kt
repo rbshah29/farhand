@@ -28,12 +28,6 @@ private const val SAMPLE_PX = 8
 private const val SOFT_PX = 96
 private const val MIN_SATURATION = 0.2f
 
-internal data class Lights(val key: Color, val fill: Color, val rim: Color) {
-    companion object {
-        val Default = Lights(key = Color(0xFF7C8294), fill = Color(0xFF3A5CBE), rim = Color(0xFF5A6078))
-    }
-}
-
 internal class Cover(val image: ImageBitmap, val soft: ImageBitmap, val lights: Lights)
 
 internal fun coverOf(bitmap: Bitmap): Cover {

@@ -8,11 +8,18 @@ import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore.MediaColumns
 import android.provider.MediaStore.Video
+import android.util.Log
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-data class Recording(val id: Long, val bytes: Long) {
+data class Recording(
+    val id: Long,
+    val bytes: Long,
+    val name: String = "",
+    val durationMs: Long = 0,
+    val startedAtMs: Long = 0,
+) {
     val uri: Uri get() = ContentUris.withAppendedId(Video.Media.EXTERNAL_CONTENT_URI, id)
 }
 
@@ -50,7 +57,11 @@ class Recordings(context: Context) {
     }
 
     fun delete(uri: Uri) {
-        resolver.delete(uri, null, null)
+        try {
+            resolver.delete(uri, null, null)
+        } catch (e: SecurityException) {
+            Log.w("Recordings", "Already deleted", e)
+        }
     }
 
     fun makeRoom(): Boolean {
@@ -62,13 +73,25 @@ class Recordings(context: Context) {
         val found = mutableListOf<Recording>()
         resolver.query(
             Video.Media.EXTERNAL_CONTENT_URI,
-            arrayOf(MediaColumns._ID, MediaColumns.SIZE),
+            arrayOf(
+                MediaColumns._ID,
+                MediaColumns.SIZE,
+                MediaColumns.DISPLAY_NAME,
+                MediaColumns.DURATION,
+                MediaColumns.DATE_ADDED,
+            ),
             "${MediaColumns.RELATIVE_PATH} = ? AND ${MediaColumns.OWNER_PACKAGE_NAME} = ?",
             arrayOf("$FOLDER/", owner),
             "${MediaColumns.DATE_ADDED} DESC, ${MediaColumns._ID} DESC",
         )?.use { rows ->
             while (rows.moveToNext()) {
-                found += Recording(rows.getLong(0), rows.getLong(1))
+                found += Recording(
+                    id = rows.getLong(0),
+                    bytes = rows.getLong(1),
+                    name = rows.getString(2).orEmpty(),
+                    durationMs = rows.getLong(3),
+                    startedAtMs = rows.getLong(4) * 1_000,
+                )
             }
         }
         return found

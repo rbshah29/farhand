@@ -1,6 +1,5 @@
 package dev.mediaremote.ui
 
-import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.mediaremote.App
 import dev.mediaremote.BlackActivity
 import dev.mediaremote.R
+import dev.mediaremote.ScreenCover
 import dev.mediaremote.camera.CameraHost
 import dev.mediaremote.camera.CameraSwitch
 import dev.mediaremote.camera.Rtc
@@ -116,8 +116,8 @@ internal fun CameraScreen(app: App, onBack: () -> Unit) {
                 scope.launch { app.settings.setCameraSound(on) }
             }
             ToggleRow(
-                title = "Allow black screen",
-                body = "Your other devices can turn this screen black.",
+                title = "Allow screen control",
+                body = "Your other devices can turn this screen black or use it as a night light.",
                 checked = canBlackOut,
                 enabled = true,
             ) { context.startActivity(Permissions.overlayIntent(context)) }
@@ -137,7 +137,10 @@ private fun Running(app: App, host: CameraHost) {
     val context = LocalContext.current
     val front by host.front.collectAsStateWithLifecycle()
     val sound by host.sound.collectAsStateWithLifecycle()
-    val black by app.blackScreen.collectAsStateWithLifecycle()
+    val cover by app.cover.collectAsStateWithLifecycle()
+    val light by host.light.collectAsStateWithLifecycle()
+    val zoom by host.zoom.collectAsStateWithLifecycle()
+    val mostZoom by host.mostZoom.collectAsStateWithLifecycle()
     val problem by host.problem.collectAsStateWithLifecycle()
     val recording by host.recording.collectAsStateWithLifecycle()
     val recordingProblem by host.recorder.problem.collectAsStateWithLifecycle()
@@ -146,14 +149,21 @@ private fun Running(app: App, host: CameraHost) {
             front = front,
             sound = sound,
             canHear = host.canHear,
-            black = black,
+            black = cover == ScreenCover.BLACK,
             recording = recording,
+            light = light || cover == ScreenCover.LIGHT,
+            zoom = zoom,
+            mostZoom = mostZoom,
+            onZoom = host::zoomTo,
             onChange = { what, on ->
                 when (what) {
                     CameraSwitch.RECORD -> host.record(on)
                     CameraSwitch.FRONT -> host.show(on)
                     CameraSwitch.SOUND -> host.hear(on)
-                    CameraSwitch.BLACK_SCREEN -> context.startActivity(Intent(context, BlackActivity::class.java))
+                    CameraSwitch.BLACK_SCREEN -> context.startActivity(BlackActivity.intent(context, ScreenCover.BLACK))
+                    CameraSwitch.LIGHT ->
+                        if (host.hasFlash) host.shine(on) else context.startActivity(BlackActivity.intent(context, ScreenCover.LIGHT))
+                    CameraSwitch.ZOOM -> Unit
                     CameraSwitch.POWER -> CameraService.turnOff(context)
                 }
             },

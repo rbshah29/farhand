@@ -5,6 +5,7 @@ Android 10+, no root.
 
 - Google sign-in, device list with online status
 - Play / pause / next / previous, with title, album art and a draggable seek bar
+- Play or pause from each device's card, and pause every device at once
 - Pick which media app to control when several are open
 - Speed, shuffle, repeat, like and the app's own buttons, where the media app offers them to other apps
 - Volume and mute (the volume keys work while a remote is open), battery level
@@ -16,7 +17,10 @@ Android 10+, no root.
 - Player in the notification shade and on the lock screen, home screen widget, Quick Settings tile
 - Rename devices
 - Remote for Android TV and Google TV on the same Wi-Fi
-- Use a device as a nanny or security camera, with live video, sound, recording and movement alerts
+- Use a device as a nanny or security camera, with live video, sound, recording, photos, zoom,
+  night light and movement alerts
+- Play a camera's recordings from another device, or save them to it
+- Alerts when a device's battery reaches 15% or is fully charged
 - Find device: rings at full alarm volume for up to a minute, even on silent, with an optional message and
   blinking flashlight
 
@@ -83,9 +87,18 @@ The `reverse` lines are only for a USB phone. The protocol follows
 **Record** saves video on the camera device in `Movies/Farhand`, whether or not anyone is watching. It is split into
 10-minute files, about 0.7 GB an hour. The oldest are deleted after 10 GB, or when less than 2 GB of storage is free.
 
-The camera films with the screen off. Sound, front camera and black screen can be switched from the watching
-device. **Black screen** keeps the display on but black, for devices that need to stay awake, and needs **Allow black
-screen** once on the camera device. Touching the screen ends it.
+**Recordings**, below the camera, lists the videos on the camera device. Tap one to play it without copying it first, or
+tap the arrow to save it to the device you are holding, in **Downloads**. Saving carries on in the background and
+continues where it stopped if the connection drops. The camera can be off, but its device must be on standby and online.
+Slide a recording left, or tap the bin, to delete it from the
+camera device; **Undo** shows for five seconds, and saved copies stay. A recording is listed once it has finished. Farhand asks before saving over mobile data.
+
+The camera films with the screen off. Sound, front camera, light, zoom and black screen can be switched from the
+watching device. **Black** keeps the display on but black, for devices that need to stay awake. **Light** uses the flash,
+or a warm screen if that camera has no flash. Black and the warm screen need **Allow screen control** once on the camera
+device, and touching the screen ends them.
+
+The photo button on the live video saves a picture on the watching device, in `Pictures/Farhand`.
 
 Limits:
 

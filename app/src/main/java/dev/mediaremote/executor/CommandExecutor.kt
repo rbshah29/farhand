@@ -77,6 +77,7 @@ class CommandExecutor(context: Context, scope: CoroutineScope, onChanged: () -> 
             CommandType.RINGER_MODE -> volume.setRingerMode(
                 RingerMode.fromWire(payload["mode"] as? String) ?: throw CommandException("Unknown sound mode"),
             )
+            CommandType.PAUSE_ALL -> sessions.pauseEverything()
             CommandType.HOLD -> sessions.holdAll()
             CommandType.RELEASE -> sessions.releaseHeld()
             else -> sessions.run(type, payload)

@@ -21,6 +21,20 @@ import java.util.concurrent.atomic.AtomicInteger
 class PeerTest {
     private val rtc = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as App).rtc
 
+    @Test fun everyOfferCarriesAnAddress(): Unit = runBlocking {
+        withContext(Dispatchers.Main) {
+            repeat(5) {
+                val peer = Peer(rtc.factory)
+                try {
+                    peer.openWire()
+                    assertTrue("offer $it", "a=candidate:" in peer.offer(media = false))
+                } finally {
+                    peer.close()
+                }
+            }
+        }
+    }
+
     @Test fun videoReachesTheViewerAndHangingUpIsNoticed(): Unit = runBlocking {
         withContext(Dispatchers.Main) {
             val source = rtc.factory.createVideoSource(false)

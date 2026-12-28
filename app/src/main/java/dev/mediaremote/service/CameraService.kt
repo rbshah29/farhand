@@ -23,27 +23,39 @@ import dev.mediaremote.App
 import dev.mediaremote.BlackActivity
 import dev.mediaremote.MainActivity
 import dev.mediaremote.R
+import dev.mediaremote.ScreenCover
 import dev.mediaremote.camera.CAMERA_BEAT_MS
 import dev.mediaremote.camera.Call
 import dev.mediaremote.camera.CameraHost
+import dev.mediaremote.camera.CameraRequest
 import dev.mediaremote.camera.CameraSwitch
+import dev.mediaremote.camera.Line
 import dev.mediaremote.camera.Peer
+import dev.mediaremote.camera.RecordingShare
 import dev.mediaremote.data.isExpired
+import dev.mediaremote.executor.BatteryMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
+
+private typealias Serve = suspend (peer: Peer, offer: String, answer: (String) -> Unit) -> Unit
 
 class CameraService : Service() {
     private val app get() = application as App
@@ -118,17 +130,33 @@ class CameraService : Service() {
         }
         launch { app.auth.user.collect { if (it == null) stopSelf() } }
         launch {
+            val battery = Channel<Unit>(Channel.CONFLATED)
+            val monitor = BatteryMonitor(this@CameraService) { battery.trySend(Unit) }
+            try {
+                monitor.start()
+                for (change in battery) monitor.current?.let { app.cameras.publishBattery(uid, deviceId, it) }
+            } finally {
+                monitor.stop()
+            }
+        }
+        launch {
             app.settings.cameraRemote.collectLatest { allowed ->
                 app.cameras.publishReady(uid, deviceId, allowed)
                 if (!allowed) return@collectLatest
-                obey(uid, deviceId, CameraSwitch.POWER) { on ->
-                    turnedOffRemotely = !on
-                    filming.value = on
+                obey(uid, deviceId, CameraSwitch.POWER) {
+                    turnedOffRemotely = !it.on
+                    filming.value = it.on
                 }
             }
         }
         launch {
             combine(filming, app.settings.cameraRemote) { on, allowed -> on || allowed }.collect { if (!it) stopSelf() }
+        }
+        launch {
+            answerCalls(uid, deviceId, Line.RECORDINGS) { peer, offer, answer ->
+                answer(peer.answer(offer, emptyList()))
+                shareRecordings(peer)
+            }
         }
         filming.collectLatest { on ->
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(on))
@@ -137,11 +165,11 @@ class CameraService : Service() {
         }
     }
 
-    private suspend fun obey(uid: String, deviceId: String, what: CameraSwitch, act: (Boolean) -> Unit) {
+    private suspend fun obey(uid: String, deviceId: String, what: CameraSwitch, act: (CameraRequest) -> Unit) {
         app.cameras.requests(uid, deviceId, what).retryWhen { cause, _ -> retry(cause) }.collect { request ->
             if (request == null || request.atMs <= (lastRequests[what] ?: 0)) return@collect
             lastRequests[what] = request.atMs
-            if (!isExpired(request.atMs, System.currentTimeMillis())) act(request.on)
+            if (!isExpired(request.atMs, System.currentTimeMillis())) act(request)
         }
     }
 
@@ -163,12 +191,25 @@ class CameraService : Service() {
                         app.cameras.publishOn(uid, deviceId, front, sound, host.canHear, problem)
                     }
                 }
-                launch { obey(uid, deviceId, CameraSwitch.RECORD, host::record) }
-                launch { obey(uid, deviceId, CameraSwitch.FRONT, host::show) }
-                launch { obey(uid, deviceId, CameraSwitch.SOUND, host::hear) }
-                launch { obey(uid, deviceId, CameraSwitch.BLACK_SCREEN, ::blackOut) }
+                launch { obey(uid, deviceId, CameraSwitch.RECORD) { host.record(it.on) } }
+                launch { obey(uid, deviceId, CameraSwitch.FRONT) { host.show(it.on) } }
+                launch { obey(uid, deviceId, CameraSwitch.SOUND) { host.hear(it.on) } }
+                launch { obey(uid, deviceId, CameraSwitch.BLACK_SCREEN) { cover(ScreenCover.BLACK, it.on) } }
+                launch { obey(uid, deviceId, CameraSwitch.ZOOM) { host.zoomTo(it.level) } }
                 launch {
-                    combine(app.blackScreen, blackProblem) { on, problem -> on to problem }
+                    obey(uid, deviceId, CameraSwitch.LIGHT) {
+                        if (host.hasFlash) host.shine(it.on) else cover(ScreenCover.LIGHT, it.on)
+                        if (!it.on) cover(ScreenCover.LIGHT, false)
+                    }
+                }
+                launch {
+                    combine(host.light, app.cover, host.zoom, host.mostZoom) { light, cover, zoom, most ->
+                        app.cameras.publishLens(uid, deviceId, light || cover == ScreenCover.LIGHT, zoom, most)
+                    }.collect()
+                }
+                launch { app.cover.drop(1).collect { host.ignoreLightChange() } }
+                launch {
+                    combine(app.cover, blackProblem) { cover, problem -> (cover == ScreenCover.BLACK) to problem }
                         .collect { (on, problem) -> app.cameras.publishBlackScreen(uid, deviceId, on, problem) }
                 }
                 launch { host.sound.drop(1).collect { app.settings.setCameraSound(it) } }
@@ -186,19 +227,9 @@ class CameraService : Service() {
                         }
                     }
                 }
-                val viewers = mutableMapOf<String, Job>()
-                app.cameras.calls(uid, deviceId).retryWhen { cause, _ -> retry(cause) }.collect { calls ->
-                    val open = calls.map { it.id }.toSet()
-                    viewers.keys.filter { it !in open }.forEach { viewers.remove(it)?.cancel() }
-                    for (call in calls) {
-                        if (call.id in viewers) continue
-                        val stale = call.answered || isExpired(call.createdAtMs, System.currentTimeMillis())
-                        if (stale || viewers.size >= MAX_VIEWERS) {
-                            app.cameras.hangUp(uid, deviceId, call.id)
-                        } else {
-                            viewers[call.id] = launch { serve(uid, deviceId, host, call) }
-                        }
-                    }
+                answerCalls(uid, deviceId, Line.LIVE) { peer, offer, answer ->
+                    answer(host.answer(peer, offer))
+                    peer.awaitLost()
                 }
             }
         } finally {
@@ -207,17 +238,18 @@ class CameraService : Service() {
         }
     }
 
-    private fun blackOut(on: Boolean) {
+    private fun cover(kind: ScreenCover, on: Boolean) {
+        val screenOff = !getSystemService(PowerManager::class.java).isInteractive
         blackProblem.value = when {
             !on -> null
-            !getSystemService(PowerManager::class.java).isInteractive -> "The screen on that device is already off."
+            kind == ScreenCover.BLACK && screenOff -> "The screen on that device is already off."
             !Settings.canDrawOverlays(this) ->
-                "Allow this once on that device: Farhand → Camera → Allow black screen."
+                "Allow this once on that device: Farhand → Camera → Allow screen control."
             else -> null
         }
-        if (!on) app.blackScreen.value = false
+        if (!on && app.cover.value == kind) app.cover.value = null
         if (!on || blackProblem.value != null) return
-        startActivity(Intent(this, BlackActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        if (app.cover.value != null && !screenOff) app.cover.value = kind else startActivity(BlackActivity.intent(this, kind))
     }
 
     private suspend fun retry(cause: Throwable): Boolean {
@@ -226,17 +258,46 @@ class CameraService : Service() {
         return cause is FirebaseFirestoreException
     }
 
-    private suspend fun serve(uid: String, deviceId: String, host: CameraHost, call: Call) {
+    private suspend fun answerCalls(uid: String, deviceId: String, line: Line, serve: Serve): Unit = coroutineScope {
+        val viewers = mutableMapOf<String, Job>()
+        app.cameras.calls(uid, deviceId, line).retryWhen { cause, _ -> retry(cause) }.collect { calls ->
+            val open = calls.map { it.id }.toSet()
+            viewers.keys.filter { it !in open }.forEach { viewers.remove(it)?.cancel() }
+            for (call in calls) {
+                if (call.id in viewers) continue
+                val stale = call.answered || isExpired(call.createdAtMs, System.currentTimeMillis())
+                if (stale || viewers.size >= MAX_VIEWERS) {
+                    app.cameras.hangUp(uid, deviceId, line, call.id)
+                } else {
+                    viewers[call.id] = launch { answer(uid, deviceId, line, call, serve) }
+                }
+            }
+        }
+    }
+
+    private suspend fun shareRecordings(peer: Peer) = coroutineScope {
+        val sharing = launch {
+            val wire = withTimeoutOrNull(WIRE_MS) { peer.offeredWire.await() } ?: return@launch
+            RecordingShare(app).serve(wire)
+        }
+        val lost = launch { peer.awaitLost() }
+        select {
+            sharing.onJoin {}
+            lost.onJoin {}
+        }
+        coroutineContext.cancelChildren()
+    }
+
+    private suspend fun answer(uid: String, deviceId: String, line: Line, call: Call, serve: Serve) {
         var peer: Peer? = null
         try {
             peer = Peer(app.rtc.factory)
-            app.cameras.answer(uid, deviceId, call.id, host.answer(peer, call.offer))
-            peer.awaitLost()
+            serve(peer, call.offer) { app.cameras.answer(uid, deviceId, line, call.id, it) }
         } catch (e: IOException) {
             Log.w(TAG, "Could not serve a viewer", e)
         } finally {
             peer?.close()
-            app.cameras.hangUp(uid, deviceId, call.id)
+            app.cameras.hangUp(uid, deviceId, line, call.id)
         }
     }
 
@@ -302,6 +363,7 @@ class CameraService : Service() {
         private const val ACTION_DISALLOW = "dev.mediaremote.CAMERA_DISALLOW"
         private const val RESTART_MS = 10_000L
         private const val MAX_VIEWERS = 3
+        private const val WIRE_MS = 30_000L
 
         fun turnOn(context: Context) = ContextCompat.startForegroundService(context, intent(context, ACTION_TURN_ON))
 

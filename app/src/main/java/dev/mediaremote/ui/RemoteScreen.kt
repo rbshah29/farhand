@@ -86,7 +86,7 @@ private const val SEEK_STEP_MS = 10_000L
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
 @Composable
-fun RemoteScreen(app: App, uid: String, deviceId: String, openCamera: Boolean, onBack: () -> Unit) {
+fun RemoteScreen(app: App, uid: String, deviceId: String, openCamera: Boolean, onRecordings: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var status by remember(deviceId) { mutableStateOf<String?>(null) }
@@ -163,7 +163,8 @@ fun RemoteScreen(app: App, uid: String, deviceId: String, openCamera: Boolean, o
         pauseOnCall = callDevice == deviceId,
         onBack = onBack,
         showCamera = openCamera,
-        camera = { CameraSection(app, uid, deviceId, watching) { watching = it } },
+        batteryAlerts = { BatteryToggle(app, deviceId) },
+        camera = { CameraSection(app, uid, deviceId, watching, onRecordings) { watching = it } },
         onRename = { app.devices.rename(uid, deviceId, it) },
         onShowNotification = { show ->
             scope.launch {
@@ -192,6 +193,7 @@ internal fun RemoteContent(
     onBack: () -> Unit,
     showCamera: Boolean,
     camera: @Composable () -> Unit,
+    batteryAlerts: @Composable () -> Unit,
     onRename: (String) -> Unit,
     onShowNotification: (Boolean) -> Unit,
     onFade: (Boolean) -> Unit,
@@ -271,6 +273,7 @@ internal fun RemoteContent(
             onChange = onShowNotification,
         )
         if (state.sound != null) CallToggle(pauseOnCall, onPauseOnCall)
+        batteryAlerts()
     }
 }
 
@@ -372,7 +375,7 @@ private fun SeekBar(playing: NowPlaying, now: Long, failure: String?, onSeek: (L
 }
 
 @Composable
-private fun Time(ms: Long) = Text(
+internal fun Time(ms: Long) = Text(
     DateUtils.formatElapsedTime(ms / 1000),
     style = MaterialTheme.typography.labelMedium,
     color = MaterialTheme.colorScheme.onSurfaceVariant,

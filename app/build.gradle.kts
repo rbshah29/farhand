@@ -20,8 +20,8 @@ android {
         applicationId = "dev.mediaremote.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.8.3"
+        versionCode = 23
+        versionName = "0.12.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

@@ -128,6 +128,11 @@ class MediaSessions(private val context: Context, private val onChanged: () -> U
         players.map { it.controller }.filter(::isPlaying).forEach { it.transportControls.pause() }
     }
 
+    fun pauseEverything() {
+        if (!start()) throw CommandException("Notification access is not granted on this device")
+        pauseAll()
+    }
+
     fun holdAll() {
         if (!start()) throw CommandException("Notification access is not granted on this device")
         hold.start(playingApps())

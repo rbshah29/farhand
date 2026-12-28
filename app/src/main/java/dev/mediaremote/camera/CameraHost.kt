@@ -31,6 +31,17 @@ class CameraHost(
     private val recordingFlow = MutableStateFlow(false)
     val recording: StateFlow<Boolean> = recordingFlow
 
+    private val lightFlow = MutableStateFlow(false)
+    val light: StateFlow<Boolean> = lightFlow
+    private val zoomFlow = MutableStateFlow(1)
+    val zoom: StateFlow<Int> = zoomFlow
+    private val mostZoomFlow = MutableStateFlow(1)
+    val mostZoom: StateFlow<Int> = mostZoomFlow
+    var hasFlash = false
+        private set
+
+    private val lens = CameraLens(context)
+    private var camera: String? = null
     private val cameras = Camera2Enumerator(context)
     private val helper = SurfaceTextureHelper.create("farhand-camera", rtc.egl.eglBaseContext)
     private val source = rtc.factory.createVideoSource(false)
@@ -56,6 +67,13 @@ class CameraHost(
             return
         }
         frontFlow.value = cameras.isFrontFacing(name)
+        if (name != camera) {
+            camera = name
+            hasFlash = lens.hasFlash(name)
+            mostZoomFlow.value = lens.mostZoom(name)
+            lightFlow.value = false
+            zoomFlow.value = 1
+        }
         motion.reset()
         capturer = cameras.createCapturer(name, Events()).apply {
             initialize(helper, context, frames)
@@ -73,6 +91,24 @@ class CameraHost(
         if (audio == null) return
         audio.setEnabled(on)
         soundFlow.value = on
+    }
+
+    fun shine(on: Boolean) {
+        if (!hasFlash || !adjust(on, zoomFlow.value)) return
+        lightFlow.value = on
+    }
+
+    fun zoomTo(level: Int) {
+        val wanted = level.coerceIn(1, mostZoomFlow.value)
+        if (adjust(lightFlow.value, wanted)) zoomFlow.value = wanted
+    }
+
+    fun ignoreLightChange() = motion.reset()
+
+    private fun adjust(light: Boolean, zoom: Int): Boolean {
+        motion.reset()
+        val current = capturer ?: return false
+        return lens.apply(current, camera ?: return false, light, zoom)
     }
 
     fun record(on: Boolean) {
@@ -115,6 +151,7 @@ class CameraHost(
         override fun onCameraClosed() = Unit
         override fun onFirstFrameAvailable() {
             problemFlow.value = null
+            if (lightFlow.value || zoomFlow.value > 1) adjust(lightFlow.value, zoomFlow.value)
         }
 
         private fun failed(error: String?) {

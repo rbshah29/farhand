@@ -55,6 +55,7 @@ internal fun Screen(
     onBack: (() -> Unit)?,
     lights: Lights = Lights.Default,
     soft: ImageBitmap? = null,
+    background: @Composable () -> Unit = { Ambient(lights, soft) },
     scroll: ScrollState = rememberScrollState(),
     subtitle: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
@@ -63,7 +64,7 @@ internal fun Screen(
     content: @Composable ColumnScope.() -> Unit,
 ) = CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
     Box(Modifier.fillMaxSize()) {
-        Ambient(lights, soft)
+        background()
         Column(
             Modifier.fillMaxSize().imePadding().verticalScroll(scroll),
             horizontalAlignment = Alignment.CenterHorizontally,

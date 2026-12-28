@@ -29,6 +29,7 @@ import dev.mediaremote.service.CameraService
 import dev.mediaremote.service.CommandService
 import dev.mediaremote.service.RemoteService
 import dev.mediaremote.service.RemoteWidget
+import dev.mediaremote.service.SaveService
 import dev.mediaremote.service.WatchService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -100,6 +101,7 @@ private const val SCREEN_SETUP = "setup"
 private const val SCREEN_ADD_TV = "add_tv"
 private const val SCREEN_CAMERA = "camera"
 private const val CAMERA_PREFIX = "camera:"
+private const val RECORDINGS_PREFIX = "recordings:"
 private const val TV_PREFIX = "tv:"
 
 @Composable
@@ -107,7 +109,9 @@ private fun Home(app: App, uid: String, openRemote: Boolean, openCamera: String?
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var screen by rememberSaveable(uid) { mutableStateOf(SCREEN_DEVICES) }
-    BackHandler(enabled = screen != SCREEN_DEVICES) { screen = SCREEN_DEVICES }
+    BackHandler(enabled = screen != SCREEN_DEVICES) {
+        screen = if (screen.startsWith(RECORDINGS_PREFIX)) screen.removePrefix(RECORDINGS_PREFIX) else SCREEN_DEVICES
+    }
 
     LaunchedEffect(openRemote) {
         if (!openRemote) return@LaunchedEffect
@@ -152,7 +156,8 @@ private fun Home(app: App, uid: String, openRemote: Boolean, openCamera: String?
                     RemoteWidget.show(context, null)
                     CameraService.stop(context)
                     WatchService.stop(context)
-                    app.settings.clearWatchedCameras()
+                    SaveService.stop(context)
+                    app.settings.clearAlerts()
                     app.settings.resetCameraAccess()
                     CommandService.stop(context, uid)
                     app.settings.setControllable(false)
@@ -172,11 +177,16 @@ private fun Home(app: App, uid: String, openRemote: Boolean, openCamera: String?
             tvId = current.removePrefix(TV_PREFIX),
             onBack = { screen = SCREEN_DEVICES },
         )
+        current.startsWith(RECORDINGS_PREFIX) -> {
+            val deviceId = current.removePrefix(RECORDINGS_PREFIX)
+            RecordingsScreen(app, uid, deviceId, onBack = { screen = deviceId })
+        }
         else -> RemoteScreen(
             app = app,
             uid = uid,
             deviceId = current.removePrefix(CAMERA_PREFIX),
             openCamera = current.startsWith(CAMERA_PREFIX),
+            onRecordings = { screen = RECORDINGS_PREFIX + current.removePrefix(CAMERA_PREFIX) },
             onBack = { screen = SCREEN_DEVICES },
         )
     }
