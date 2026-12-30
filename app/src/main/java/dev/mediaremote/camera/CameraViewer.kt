@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 class CameraViewer(
     private val rtc: Rtc,
     private val cameras: CameraRepository,
+    private val relay: RelayRepository,
     private val uid: String,
     private val deviceId: String,
 ) {
@@ -15,7 +16,7 @@ class CameraViewer(
     val status: StateFlow<String?> = statusFlow
 
     suspend fun run(): Nothing = keepConnected(statusFlow) {
-        val peer = Peer(rtc.factory, picture)
+        val peer = Peer(rtc.factory, picture, relay.servers(uid))
         try {
             cameras.dial(uid, deviceId, Line.LIVE, peer, peer.offer()) {
                 statusFlow.value = null

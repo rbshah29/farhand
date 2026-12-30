@@ -13,6 +13,7 @@ import dev.mediaremote.BuildConfig
 import dev.mediaremote.camera.CameraRepository
 import dev.mediaremote.util.Permissions
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
@@ -36,6 +37,7 @@ class DeviceRepository(
                 "name" to model,
                 "model" to Build.MODEL,
                 "stableId" to true,
+                "role" to (settings.role.first() ?: DeviceRole.BOTH).name,
                 "type" to if (isTablet) "tablet" else "phone",
                 "appVersion" to BuildConfig.VERSION_NAME,
                 "permissions" to mapOf(
@@ -101,5 +103,6 @@ class DeviceRepository(
         model = doc.getString("model"),
         customName = doc.getString("customName"),
         stableId = doc.getBoolean("stableId") ?: false,
+        role = DeviceRole.from(doc.getString("role")) ?: DeviceRole.BOTH,
     )
 }

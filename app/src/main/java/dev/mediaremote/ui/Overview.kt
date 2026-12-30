@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 internal data class Overview(
     val thisDevice: Device?,
     val others: List<Device>?,
+    val controllers: List<Device>,
     val states: Map<String, DeviceState>,
     val cameras: Map<String, CameraStatus>,
     val cameraBatteries: Map<String, Battery?>,
@@ -56,23 +57,25 @@ internal data class Overview(
 }
 
 @Composable
-internal fun rememberOverview(app: App, uid: String): Overview {
+internal fun rememberOverview(app: App, uid: String, watching: Boolean): Overview {
     val thisId by produceState<String?>(null) { value = app.settings.deviceId() }
     var error by remember(uid) { mutableStateOf<String?>(null) }
     val devices by remember(uid) {
         app.devices.observe(uid).catch { error = "Could not load devices: ${it.message}" }
     }.collectAsStateWithLifecycle(initialValue = null)
     val now = rememberNow(15_000)
-    val others = devices?.takeIf { thisId != null }?.filter { it.id != thisId }
-    val ids = others.orEmpty().map { it.id }.sorted()
-    val onlineIds = others.orEmpty().filter { isOnline(it.online, it.lastSeenMs, now) }.map { it.id }.sorted()
+    val (others, controllers) = devices?.takeIf { thisId != null }?.filter { it.id != thisId }?.partition { it.role.controlled }
+        ?: (null to emptyList())
+    val watched = if (watching) others.orEmpty() else emptyList()
+    val ids = watched.map { it.id }.sorted()
+    val onlineIds = watched.filter { isOnline(it.online, it.lastSeenMs, now) }.map { it.id }.sorted()
     val states by remember(uid, onlineIds) { app.observeStates(uid, onlineIds) }
         .collectAsStateWithLifecycle(initialValue = emptyMap())
     val cameras by remember(uid, ids) { app.observeCameras(uid, ids) }
         .collectAsStateWithLifecycle(initialValue = emptyMap())
     val batteries by remember(uid, ids) { app.observeCameraBatteries(uid, ids) }
         .collectAsStateWithLifecycle(initialValue = emptyMap())
-    return Overview(devices?.firstOrNull { it.id == thisId }, others, states, cameras, batteries, error, now)
+    return Overview(devices?.firstOrNull { it.id == thisId }, others, controllers, states, cameras, batteries, error, now)
 }
 
 @Composable

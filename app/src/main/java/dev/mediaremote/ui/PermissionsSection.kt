@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.mediaremote.R
+import dev.mediaremote.data.DeviceRole
 import dev.mediaremote.util.Permissions
 
 private const val NO_QUESTION_MS = 400L
@@ -47,6 +48,7 @@ private class Permission(
     val use: String,
     @param:DrawableRes val icon: Int,
     val required: Boolean,
+    val neededBy: (DeviceRole) -> Boolean = DeviceRole::controlled,
     val allowed: Boolean,
     val ask: String? = null,
     val settings: (Context) -> Intent = Permissions::appInfoIntent,
@@ -56,14 +58,14 @@ private class Permission(
 }
 
 @Composable
-internal fun PermissionsSection() {
+internal fun PermissionsSection(role: DeviceRole) {
     val context = LocalContext.current
     var checks by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
         checks++
         onPauseOrDispose { }
     }
-    val permissions = remember(checks) { permissionsOf(context) }
+    val permissions = remember(checks, role) { permissionsOf(context).filter { it.neededBy(role) } }
     var askedAt by remember { mutableLongStateOf(0) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         checks++
@@ -93,7 +95,7 @@ internal fun PermissionsSection() {
             }
         }
     }
-    if (!Permissions.hasNotificationAccess(context) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    if (role.controlled && !Permissions.hasNotificationAccess(context) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Note("If Android won't let you turn on Media access, open Remote control above for the steps.")
     }
 }
@@ -149,6 +151,7 @@ private fun permissionsOf(context: Context): List<Permission> = buildList {
             "Shows when this device can be controlled, and alerts.",
             R.drawable.ic_find,
             required = true,
+            neededBy = { true },
             allowed = Permissions.canPostNotifications(context),
             ask = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.POST_NOTIFICATIONS else null,
             settings = Permissions::appNotificationSettingsIntent,
@@ -213,6 +216,7 @@ private fun permissionsOf(context: Context): List<Permission> = buildList {
                 "Optional. Pauses other devices while you're on a call.",
                 R.drawable.ic_phone,
                 required = false,
+                neededBy = DeviceRole::controls,
                 allowed = Permissions.canSeeCalls(context),
                 ask = Manifest.permission.READ_PHONE_STATE,
             ),

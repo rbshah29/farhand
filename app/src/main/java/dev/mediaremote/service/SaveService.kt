@@ -94,7 +94,7 @@ class SaveService : Service() {
     private suspend fun save(save: Save): Unit = coroutineScope {
         val uid = app.auth.uid ?: return@coroutineScope giveUp()
         app.saves.update { list -> list.changing(save) { it.copy(state = SaveState.SAVING) } }
-        val client = RecordingsClient(app.rtc, app.cameras, uid, save.deviceId, PATIENCE_MS)
+        val client = RecordingsClient(app.rtc, app.cameras, app.relay, uid, save.deviceId, PATIENCE_MS)
         launch { client.run() }
         launch {
             while (true) {

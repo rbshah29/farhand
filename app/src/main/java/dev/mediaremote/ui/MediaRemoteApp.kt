@@ -26,15 +26,18 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.mediaremote.App
 import dev.mediaremote.R
+import dev.mediaremote.data.DeviceRole
+import dev.mediaremote.remote.showControlEntrances
+import dev.mediaremote.remote.stopControlling
+import dev.mediaremote.remote.takeRole
 import dev.mediaremote.service.CameraService
 import dev.mediaremote.service.CommandService
-import dev.mediaremote.service.RemoteService
-import dev.mediaremote.service.RemoteWidget
-import dev.mediaremote.service.SaveService
 import dev.mediaremote.service.WatchService
+import dev.mediaremote.util.Permissions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 @Composable
@@ -57,7 +60,14 @@ private fun NotConfigured() {
 private fun SignedInGate(app: App, openRemote: Boolean, openCamera: String?, onOpened: () -> Unit) {
     val user by app.auth.user.collectAsStateWithLifecycle(initialValue = null)
     val uid = user?.uid ?: app.auth.uid
-    if (uid == null) LoginScreen(app) else Home(app, uid, openRemote, openCamera, onOpened)
+    val setup by remember { combine(app.settings.role, app.settings.onboarded, ::Pair) }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val (role, onboarded) = setup ?: return
+    when {
+        uid == null -> LoginScreen(app)
+        role == null || !onboarded -> Onboarding(app, uid, role)
+        else -> Home(app, uid, role, openRemote, openCamera, onOpened)
+    }
 }
 
 @Composable
@@ -99,6 +109,8 @@ private fun LoginScreen(app: App) {
 private const val HERO_SHARE = 0.5f
 private const val SCREEN_MAIN = "devices"
 private const val SCREEN_SETUP = "setup"
+private const val SCREEN_ROLE = "role"
+private const val SCREEN_RELAY = "relay"
 private const val SCREEN_ADD_TV = "add_tv"
 private const val SCREEN_CAMERA = "camera"
 private const val CAMERA_PREFIX = "camera:"
@@ -107,27 +119,32 @@ private const val RECORDINGS_PREFIX = "recordings:"
 private const val TV_PREFIX = "tv:"
 
 @Composable
-private fun Home(app: App, uid: String, openRemote: Boolean, openCamera: String?, onOpened: () -> Unit) {
+private fun Home(app: App, uid: String, role: DeviceRole, openRemote: Boolean, openCamera: String?, onOpened: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var screen by rememberSaveable(uid) { mutableStateOf(SCREEN_MAIN) }
     var tab by rememberSaveable(uid) { mutableStateOf(MainTab.DASHBOARD) }
-    BackHandler(enabled = screen != SCREEN_MAIN || tab != MainTab.DASHBOARD) {
+    val tabs = MainTab.of(role)
+    val shownTab = tab.takeIf { it in tabs } ?: tabs.first()
+    BackHandler(enabled = screen != SCREEN_MAIN || shownTab != tabs.first()) {
         when {
-            screen == SCREEN_MAIN -> tab = MainTab.DASHBOARD
+            screen == SCREEN_MAIN -> tab = tabs.first()
             screen.startsWith(RECORDINGS_PREFIX) -> screen = CAMERA_TAB_PREFIX + screen.removePrefix(RECORDINGS_PREFIX)
             else -> screen = SCREEN_MAIN
         }
     }
 
+    LaunchedEffect(uid) { app.relay.keepFresh(uid) }
+
     LaunchedEffect(openRemote) {
         if (!openRemote) return@LaunchedEffect
-        app.settings.remoteDevice.first()?.let { screen = it }
+        if (role.controls) app.settings.remoteDevice.first()?.let { screen = it }
         onOpened()
     }
 
     LaunchedEffect(openCamera) {
-        screen = CAMERA_PREFIX + (openCamera ?: return@LaunchedEffect)
+        val camera = openCamera ?: return@LaunchedEffect
+        if (role.controls) screen = CAMERA_PREFIX + camera
         onOpened()
     }
 
@@ -142,33 +159,37 @@ private fun Home(app: App, uid: String, openRemote: Boolean, openCamera: String?
         onPauseOrDispose { job.cancel() }
     }
 
-    AskForCameraAccess(app)
-    RecordingToasts(app, uid)
+    if (role.controlled) AskForCameraAccess(app)
+    if (role.controls) RecordingToasts(app, uid)
 
     fun signOut() {
         scope.launch {
-            RemoteService.stop(context)
-            app.settings.setRemoteDevice(null)
-            app.settings.setCallDevice(null)
-            app.settings.setHeldDevice(null)
-            RemoteWidget.show(context, null)
+            app.stopControlling()
+            app.showControlEntrances(true)
             CameraService.stop(context)
-            WatchService.stop(context)
-            SaveService.stop(context)
-            app.settings.clearAlerts()
             app.settings.resetCameraAccess()
+            app.relay.forgetKey()
             CommandService.stop(context, uid)
             app.settings.setControllable(false)
             app.auth.signOut()
+            app.settings.setOnboarded(false)
+            app.settings.setRole(null)
         }
     }
 
     val current = screen
-    WithTabs(tab.takeIf { current == SCREEN_MAIN }, onSelect = { tab = it }) {
+    WithTabs(tabs, shownTab.takeIf { current == SCREEN_MAIN }, onSelect = { tab = it }) {
         when {
             current == SCREEN_MAIN -> {
-                val overview = rememberOverview(app, uid)
-                when (tab) {
+                val overview = rememberOverview(app, uid, watching = role.controls)
+                when (shownTab) {
+                    MainTab.THIS_DEVICE -> ControlledScreen(
+                        app = app,
+                        thisDevice = overview.thisDevice,
+                        controllers = (overview.others.orEmpty() + overview.controllers).filter { it.role.controls },
+                        onSetup = { screen = SCREEN_SETUP },
+                        onCamera = { screen = SCREEN_CAMERA },
+                    )
                     MainTab.DASHBOARD -> DashboardScreen(app, uid, overview, onDevices = { tab = MainTab.DEVICES }) { id, start ->
                         screen = if (start == RemoteStart.CAMERA) CAMERA_TAB_PREFIX + id else id
                     }
@@ -183,13 +204,21 @@ private fun Home(app: App, uid: String, openRemote: Boolean, openCamera: String?
                     MainTab.SETTINGS -> SettingsScreen(
                         app = app,
                         uid = uid,
+                        role = role,
                         thisDevice = overview.thisDevice,
+                        onRole = { screen = SCREEN_ROLE },
+                        onRelay = { screen = SCREEN_RELAY },
                         onSetup = { screen = SCREEN_SETUP },
                         onUseAsCamera = { screen = SCREEN_CAMERA },
                         onSignOut = ::signOut,
                     )
                 }
             }
+            current == SCREEN_ROLE -> RoleScreen(role, onBack = { screen = SCREEN_MAIN }) { chosen ->
+                app.scope.launch { app.takeRole(uid, chosen) }
+                screen = if (chosen.controlled && !Permissions.hasNotificationAccess(context)) SCREEN_SETUP else SCREEN_MAIN
+            }
+            current == SCREEN_RELAY -> RelayScreen(app, uid, onBack = { screen = SCREEN_MAIN })
             current == SCREEN_SETUP -> SetupScreen(app, onBack = { screen = SCREEN_MAIN })
             current == SCREEN_ADD_TV -> AddTvScreen(
                 tvs = app.tvs,

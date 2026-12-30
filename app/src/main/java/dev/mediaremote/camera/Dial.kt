@@ -49,7 +49,11 @@ suspend fun CameraRepository.dial(
             peer.state.first { it == PeerConnectionState.CONNECTED || it == PeerConnectionState.FAILED }
         }
         if (connected != PeerConnectionState.CONNECTED) {
-            return "The two networks would not connect directly. Another Wi-Fi or mobile network may work."
+            return if (peer.hasRelay) {
+                "Could not connect. Trying again…"
+            } else {
+                "The two networks would not connect directly. Turn on \"Watch from any network\" in Settings."
+            }
         }
         onConnected()
         return "Connection lost. Trying again…"

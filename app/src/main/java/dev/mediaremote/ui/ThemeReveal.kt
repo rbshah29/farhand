@@ -1,5 +1,6 @@
 package dev.mediaremote.ui
 
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -12,7 +13,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -34,12 +37,22 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 private const val REVEAL_MS = 950
+private const val TAP_COUNTS_FOR_MS = 1_000L
 
 internal class RevealOrigin {
-    var center: Offset? = null
+    private var center: Offset? = null
+    private var tappedAt = 0L
+
+    fun tapped(place: Offset) {
+        center = place
+        tappedAt = SystemClock.uptimeMillis()
+    }
+
+    fun take(): Offset? = center.takeIf { SystemClock.uptimeMillis() - tappedAt < TAP_COUNTS_FOR_MS }.also { center = null }
 }
 
 internal val LocalRevealOrigin = staticCompositionLocalOf { RevealOrigin() }
@@ -57,7 +70,7 @@ internal class ThemeSwitch(private val app: App, private val scope: CoroutineSco
     val place: Modifier = Modifier.onGloballyPositioned { center = it.boundsInRoot().center }
 
     fun set(mode: ThemeMode) {
-        origin.center = center
+        origin.tapped(center)
         scope.launch { app.settings.setTheme(mode) }
     }
 }
@@ -73,24 +86,33 @@ internal fun RevealingTheme(settings: Settings, content: @Composable () -> Unit)
     val origin = remember { RevealOrigin() }
     val ink = remember { Path() }
     var splat by remember { mutableStateOf(InkSplat(Random)) }
+    var from by remember { mutableStateOf(Offset.Zero) }
+    val latest by rememberUpdatedState(wanted)
 
-    LaunchedEffect(wanted) {
-        if (dark == wanted) return@LaunchedEffect
-        try {
-            capturing = true
-            repeat(2) { withFrameNanos { } }
-            val picture = layer.toImageBitmap()
-            progress.snapTo(0f)
-            splat = InkSplat(Random)
-            before = picture
-            dark = wanted
-            capturing = false
-            progress.animateTo(1f, tween(REVEAL_MS, easing = FastOutSlowInEasing))
-        } finally {
-            dark = wanted
-            before = null
-            origin.center = null
-            capturing = false
+    LaunchedEffect(Unit) {
+        snapshotFlow { latest }.collectLatest { next ->
+            if (dark == next) return@collectLatest
+            val tapped = origin.take()
+            if (tapped == null) {
+                dark = next
+                return@collectLatest
+            }
+            try {
+                capturing = true
+                repeat(2) { withFrameNanos { } }
+                val picture = layer.toImageBitmap()
+                progress.snapTo(0f)
+                splat = InkSplat(Random)
+                from = tapped
+                before = picture
+                dark = next
+                capturing = false
+                progress.animateTo(1f, tween(REVEAL_MS, easing = FastOutSlowInEasing))
+            } finally {
+                dark = next
+                before = null
+                capturing = false
+            }
         }
     }
 
@@ -103,9 +125,8 @@ internal fun RevealingTheme(settings: Settings, content: @Composable () -> Unit)
                 drawContent()
             }
             before?.let { old ->
-                val center = origin.center ?: size.center
-                val reach = hypot(max(center.x, size.width - center.x), max(center.y, size.height - center.y))
-                splat.draw(ink, center, reach, progress.value)
+                val reach = hypot(max(from.x, size.width - from.x), max(from.y, size.height - from.y))
+                splat.draw(ink, from, reach, progress.value)
                 clipPath(ink, ClipOp.Difference) { drawImage(old) }
             }
         },

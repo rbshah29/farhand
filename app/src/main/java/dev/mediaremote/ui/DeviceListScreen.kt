@@ -45,10 +45,16 @@ internal fun DeviceListScreen(
     Screen(title = "Devices", onBack = null) {
         overview.error?.let { Problem(it) }
         if (overview.others?.isEmpty() == true) {
-            Panel { Text("Sign in to Farhand on another device and it shows up here.") }
+            Panel { Text("Sign in to Farhand on another device and let it be controlled. It shows up here.") }
         }
         overview.others.orEmpty().forEach { device ->
             DeviceCard(app, uid, device, overview, onRemove = { removing = device }, onOpen = { onOpen(device.id) })
+        }
+        if (overview.controllers.isNotEmpty()) {
+            SectionLabel("Only control others")
+            overview.controllers.forEach { device ->
+                PanelRow(R.drawable.ic_phone, device.name, "Can't be controlled. Tap to remove.") { removing = device }
+            }
         }
         SectionLabel("TVs")
         tvs.forEach { tv -> PanelRow(R.drawable.ic_tv, tv.name, "Same Wi-Fi only") { onOpenTv(tv.id) } }

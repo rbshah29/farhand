@@ -19,6 +19,7 @@ import dev.mediaremote.App
 import dev.mediaremote.BuildConfig
 import dev.mediaremote.R
 import dev.mediaremote.data.Device
+import dev.mediaremote.data.DeviceRole
 import dev.mediaremote.data.ThemeMode
 import dev.mediaremote.service.RemoteService
 import dev.mediaremote.util.Permissions
@@ -28,7 +29,10 @@ import kotlinx.coroutines.launch
 internal fun SettingsScreen(
     app: App,
     uid: String,
+    role: DeviceRole,
     thisDevice: Device?,
+    onRole: () -> Unit,
+    onRelay: () -> Unit,
     onSetup: () -> Unit,
     onUseAsCamera: () -> Unit,
     onSignOut: () -> Unit,
@@ -61,34 +65,41 @@ internal fun SettingsScreen(
 
         SectionLabel("This device")
         thisDevice?.let { device -> RenameButton(device.name) { app.devices.rename(uid, device.id, it) } }
-        PanelRow(
-            R.drawable.ic_settings,
-            "Remote control",
-            if (controllable) "Allowed" else "Off",
-            dot = if (controllable) on else off,
-            onClick = onSetup,
-        )
-        PanelRow(
-            R.drawable.ic_camera,
-            "Use as camera",
-            if (camera == null) "Off" else "On",
-            dot = if (camera == null) off else on,
-            onClick = onUseAsCamera,
-        )
+        PanelRow(R.drawable.ic_devices, "What this device does", role.title, onClick = onRole)
+        if (role.controlled) {
+            PanelRow(
+                R.drawable.ic_settings,
+                "Remote control",
+                if (controllable) "Allowed" else "Off",
+                dot = if (controllable) on else off,
+                onClick = onSetup,
+            )
+            PanelRow(
+                R.drawable.ic_camera,
+                "Use as camera",
+                if (camera == null) "Off" else "On",
+                dot = if (camera == null) off else on,
+                onClick = onUseAsCamera,
+            )
+        }
 
-        PermissionsSection()
+        RelaySection(app, uid, onRelay)
+
+        PermissionsSection(role)
 
         SectionLabel("Notifications")
-        Panel {
-            ToggleRow(
-                title = "Show the remote in notifications",
-                body = "Also on the lock screen. Closes after 15 minutes without playback.",
-                checked = showRemote,
-                enabled = true,
-            ) { show ->
-                scope.launch {
-                    app.settings.setRemoteNotification(show)
-                    if (!show) RemoteService.stop(context)
+        if (role.controls) {
+            Panel {
+                ToggleRow(
+                    title = "Show the remote in notifications",
+                    body = "Also on the lock screen. Closes after 15 minutes without playback.",
+                    checked = showRemote,
+                    enabled = true,
+                ) { show ->
+                    scope.launch {
+                        app.settings.setRemoteNotification(show)
+                        if (!show) RemoteService.stop(context)
+                    }
                 }
             }
         }

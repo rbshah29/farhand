@@ -29,8 +29,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -40,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import dev.mediaremote.App
 import dev.mediaremote.R
 import dev.mediaremote.data.Battery
@@ -50,12 +53,15 @@ import dev.mediaremote.data.NowPlaying
 import dev.mediaremote.data.ThemeMode
 import dev.mediaremote.data.appLabel
 import dev.mediaremote.data.positionAt
+import dev.mediaremote.executor.BatteryMonitor
 import dev.mediaremote.remote.pauseEverywhere
 import dev.mediaremote.remote.playingLabel
 import kotlinx.coroutines.launch
 
 private val TWO_COLUMNS_FROM = 900.dp
 private val WIDE_CONTENT = 1120.dp
+private val CARDS_SIDE_BY_SIDE_FROM = 600.dp
+private val LowBattery = Color(0xFFFFB4A2)
 
 @Composable
 internal fun DashboardScreen(
@@ -73,11 +79,11 @@ internal fun DashboardScreen(
         subtitle = { Text("FARHAND / OVERVIEW", style = Tag, color = MaterialTheme.colorScheme.onSurfaceVariant) },
         actions = { ThemeButton(app) },
     ) {
-        Title()
+        TwoTone("Home", "overview")
         overview.error?.let { Problem(it) }
         val others = overview.others ?: return@Screen
         if (others.isEmpty()) {
-            Panel { Text("Sign in to Farhand on another device and it shows up here.") }
+            Panel { Text("Sign in to Farhand on another device and let it be controlled. It shows up here.") }
             return@Screen
         }
         Pills(overview, others)
@@ -98,17 +104,17 @@ internal fun DashboardScreen(
 }
 
 @Composable
-private fun Title() = Text(
+internal fun TwoTone(first: String, second: String) = Text(
     buildAnnotatedString {
-        append("Home ")
-        withStyle(SpanStyle(color = MaterialTheme.colorScheme.outline)) { append("overview") }
+        append("$first ")
+        withStyle(SpanStyle(color = MaterialTheme.colorScheme.outline)) { append(second) }
     },
     style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Medium, letterSpacing = (-1.8).sp),
     modifier = Modifier.semantics { heading() },
 )
 
 @Composable
-private fun ThemeButton(app: App) {
+internal fun ThemeButton(app: App) {
     val dark = wantsDark(app.settings) ?: return
     val switch = rememberThemeSwitch(app)
     RoundButton(
@@ -157,7 +163,21 @@ private fun Cards(
     others: List<Device>,
     onDevices: () -> Unit,
     onOpen: (String, RemoteStart) -> Unit,
-) = Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Space.one)) {
+) {
+    val sideBySide = windowWidth() >= CARDS_SIDE_BY_SIDE_FROM
+    if (sideBySide) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Space.one)) {
+            OnlineCard(overview, others, Modifier.weight(1f).fillMaxHeight(), onDevices)
+            BatteryCard(overview, others, Modifier.weight(1f).fillMaxHeight(), onDevices, onOpen)
+        }
+    } else {
+        OnlineCard(overview, others, Modifier.fillMaxWidth(), onDevices)
+        BatteryCard(overview, others, Modifier.fillMaxWidth(), onDevices, onOpen)
+    }
+}
+
+@Composable
+private fun OnlineCard(overview: Overview, others: List<Device>, modifier: Modifier, onDevices: () -> Unit) {
     val (here, away) = others.partition(overview::isReachable)
     GlowCard(
         glow = Glow.EMBER,
@@ -166,27 +186,76 @@ private fun Cards(
         value = "${here.size}",
         unit = "/ ${others.size}",
         note = if (away.isEmpty()) "Everything is reachable" else away.joinToString { it.name },
-        modifier = Modifier.weight(1f).fillMaxHeight(),
+        modifier = modifier,
         onClick = onDevices,
     ) { Segments(here.size, others.size) }
+}
 
-    val lowest = others.mapNotNull { device -> overview.battery(device)?.let { device to it } }.minByOrNull { it.second.percent }
-    val battery = lowest?.second
-    GlowCard(
-        glow = Glow.DEEP,
-        title = "Lowest battery",
-        tag = when {
-            battery == null -> null
-            battery.charging -> "Charging"
-            battery.isLow -> "Low"
-            else -> "Good"
-        },
-        value = battery?.percent?.toString() ?: "–",
-        unit = if (battery == null) "" else "%",
-        note = lowest?.first?.name ?: "No device is reporting",
-        modifier = Modifier.weight(1f).fillMaxHeight(),
-        onClick = { if (lowest == null) onDevices() else onOpen(lowest.first.id, overview.startFor(lowest.first)) },
-    ) { Meter((battery?.percent ?: 0) / 100f, Color.White, Color.White.copy(alpha = 0.3f)) }
+@Composable
+private fun BatteryCard(
+    overview: Overview,
+    others: List<Device>,
+    modifier: Modifier,
+    onDevices: () -> Unit,
+    onOpen: (String, RemoteStart) -> Unit,
+) = GlowPanel(Glow.DEEP, "Battery", modifier) {
+    overview.thisDevice?.let { BatteryRow(it.name, "This device", rememberBattery(), onDevices) }
+    others.forEach { device ->
+        val note = if (overview.isReachable(device)) null else presenceLabel(device, overview.now)
+        BatteryRow(device.name, note, overview.battery(device)) { onOpen(device.id, overview.startFor(device)) }
+    }
+}
+
+@Composable
+private fun BatteryRow(name: String, note: String?, battery: Battery?, onClick: () -> Unit) = Column(
+    Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = Space.two, vertical = 10.dp),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Space.one), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                name,
+                style = MaterialTheme.typography.titleSmall,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val status = when {
+                battery == null -> null
+                battery.charging -> "Charging"
+                battery.isLow -> "Low"
+                else -> null
+            }
+            val body = listOfNotNull(note, status).joinToString(" · ")
+            if (body.isNotEmpty()) {
+                Text(body, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+            }
+        }
+        Text(
+            battery?.let { "${it.percent}%" } ?: "–",
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+            color = Color.White,
+            modifier = if (battery == null) Modifier.semantics { contentDescription = "No battery reading" } else Modifier,
+        )
+    }
+    Meter(
+        (battery?.percent ?: 0) / 100f,
+        if (battery?.isLow == true) LowBattery else Color.White,
+        Color.White.copy(alpha = 0.3f),
+    )
+}
+
+@Composable
+private fun rememberBattery(): Battery? {
+    val context = LocalContext.current
+    val battery = remember { mutableStateOf<Battery?>(null) }
+    LifecycleStartEffect(Unit) {
+        lateinit var monitor: BatteryMonitor
+        monitor = BatteryMonitor(context.applicationContext) { battery.value = monitor.current }
+        monitor.start()
+        onStopOrDispose { monitor.stop() }
+    }
+    return battery.value
 }
 
 private val Battery.isLow: Boolean get() = percent <= LOW_BATTERY_PERCENT && !charging
@@ -226,7 +295,7 @@ private fun Item(
     body: String,
     onClick: () -> Unit,
     trailing: @Composable () -> Unit,
-    below: @Composable () -> Unit,
+    below: @Composable () -> Unit = {},
 ) = Row(
     Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainer)
         .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 12.dp),
@@ -298,7 +367,6 @@ private fun Devices(overview: Overview, others: List<Device>, onOpen: (String, R
 private fun DeviceItem(overview: Overview, device: Device, onClick: () -> Unit) {
     val camera = overview.cameras[device.id]
     val live = camera?.isLive(overview.now) == true
-    val battery = overview.battery(device)
     val state = overview.states[device.id]?.takeIf { overview.isOnline(device) }
     Item(
         icon = when {
@@ -322,36 +390,7 @@ private fun DeviceItem(overview: Overview, device: Device, onClick: () -> Unit) 
                 modifier = Modifier.size(20.dp),
             )
         },
-    ) {
-        Row(
-            Modifier.padding(top = Space.one),
-            horizontalArrangement = Arrangement.spacedBy(Space.one),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val dot = when {
-                live && camera.recording -> Recording
-                overview.isReachable(device) -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.outline
-            }
-            Box(Modifier.size(6.dp).background(dot, CircleShape))
-            Text(
-                when {
-                    battery == null -> "No battery reading"
-                    battery.charging -> "${battery.percent}% · Charging"
-                    battery.isLow -> "${battery.percent}% · Low"
-                    else -> "${battery.percent}%"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Meter(
-                (battery?.percent ?: 0) / 100f,
-                if (battery?.isLow == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                MaterialTheme.colorScheme.surfaceContainerHighest,
-                Modifier.weight(1f),
-            )
-        }
-    }
+    )
 }
 
 @Composable

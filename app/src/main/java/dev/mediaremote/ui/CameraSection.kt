@@ -216,7 +216,7 @@ internal fun RecordingNote(recording: Boolean, problem: String?) {
 
 @Composable
 private fun BoxScope.Live(app: App, uid: String, deviceId: String, camera: CameraStatus) {
-    val viewer = remember(uid, deviceId) { CameraViewer(app.rtc, app.cameras, uid, deviceId) }
+    val viewer = remember(uid, deviceId) { CameraViewer(app.rtc, app.cameras, app.relay, uid, deviceId) }
     val status by viewer.status.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(viewer, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { viewer.run() } }

@@ -62,6 +62,7 @@ data class Device(
     val model: String? = null,
     val customName: String? = null,
     val stableId: Boolean = false,
+    val role: DeviceRole = DeviceRole.BOTH,
 )
 
 data class NowPlaying(

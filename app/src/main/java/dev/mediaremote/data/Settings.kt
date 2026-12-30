@@ -35,6 +35,9 @@ class Settings(private val context: Context) {
     private val remoteDeviceKey = stringPreferencesKey("remote_device")
     private val remoteNotificationKey = booleanPreferencesKey("remote_notification")
     private val themeKey = stringPreferencesKey("theme")
+    private val roleKey = stringPreferencesKey("role")
+    private val onboardedKey = booleanPreferencesKey("onboarded")
+    private val relayKeyKey = stringPreferencesKey("relay_key")
 
     val theme: Flow<ThemeMode> = context.store.data
         .map { prefs -> ThemeMode.entries.firstOrNull { it.name == prefs[themeKey] } ?: ThemeMode.SYSTEM }
@@ -42,6 +45,24 @@ class Settings(private val context: Context) {
 
     suspend fun setTheme(value: ThemeMode) {
         context.store.edit { it[themeKey] = value.name }
+    }
+
+    val role: Flow<DeviceRole?> = context.store.data.map { DeviceRole.from(it[roleKey]) }.distinctUntilChanged()
+
+    suspend fun setRole(value: DeviceRole?) {
+        context.store.edit { if (value == null) it.remove(roleKey) else it[roleKey] = value.name }
+    }
+
+    val onboarded: Flow<Boolean> = context.store.data.map { it[onboardedKey] ?: false }.distinctUntilChanged()
+
+    suspend fun setOnboarded(value: Boolean) {
+        context.store.edit { it[onboardedKey] = value }
+    }
+
+    val relayKey: Flow<String?> = context.store.data.map { it[relayKeyKey] }
+
+    suspend fun setRelayKey(locked: String?) {
+        context.store.edit { if (locked == null) it.remove(relayKeyKey) else it[relayKeyKey] = locked }
     }
 
     val controllable: Flow<Boolean> = context.store.data.map { it[controllableKey] ?: false }

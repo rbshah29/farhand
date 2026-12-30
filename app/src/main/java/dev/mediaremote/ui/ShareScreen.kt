@@ -60,7 +60,7 @@ private fun Targets(app: App, uid: String, link: String, title: String?) {
     var busy by remember { mutableStateOf(false) }
     val devices by remember(uid) {
         app.devices.observe(uid)
-            .map { list -> app.settings.deviceId().let { id -> list.filter { it.id != id } } }
+            .map { list -> app.settings.deviceId().let { id -> list.filter { it.id != id && it.role.controlled } } }
             .catch { status = "Could not load devices: ${it.message}" }
     }.collectAsStateWithLifecycle(initialValue = null)
     val now = rememberNow(15_000)

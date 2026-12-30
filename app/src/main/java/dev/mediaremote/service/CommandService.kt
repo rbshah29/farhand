@@ -125,6 +125,7 @@ class CommandService : Service() {
             }
         }
         launch { app.devices.removeLeftovers(uid) }
+        launch { app.relay.keepFresh(uid) }
         launch {
             try {
                 app.commands.deleteOld(uid, deviceId)
@@ -242,6 +243,7 @@ class CommandService : Service() {
 
         suspend fun startIfEnabled(app: App) {
             if (!app.firebaseReady || app.auth.uid == null || !app.settings.controllable.first()) return
+            if (app.settings.role.first()?.controlled == false) return
             try {
                 ContextCompat.startForegroundService(app, Intent(app, CommandService::class.java))
             } catch (e: IllegalStateException) {

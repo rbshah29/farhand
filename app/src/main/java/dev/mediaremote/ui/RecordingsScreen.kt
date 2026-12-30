@@ -75,7 +75,7 @@ private const val UNDO_MS = 5_000L
 internal fun RecordingsScreen(app: App, uid: String, deviceId: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val client = remember(uid, deviceId) { RecordingsClient(app.rtc, app.cameras, uid, deviceId) }
+    val client = remember(uid, deviceId) { RecordingsClient(app.rtc, app.cameras, app.relay, uid, deviceId) }
     val status by client.status.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var recordings by remember(client) { mutableStateOf<List<Recording>?>(null) }
@@ -136,7 +136,7 @@ internal fun RecordingsScreen(app: App, uid: String, deviceId: String, onBack: (
             if (going.isEmpty()) return@onStopOrDispose
             deleted = deleted + going
             undoable = emptySet()
-            app.scope.launch { RecordingsClient(app.rtc, app.cameras, uid, deviceId).connectAndDelete(going) }
+            app.scope.launch { RecordingsClient(app.rtc, app.cameras, app.relay, uid, deviceId).connectAndDelete(going) }
         }
     }
     var asking by remember { mutableStateOf<Recording?>(null) }

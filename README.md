@@ -3,7 +3,8 @@
 Control the media playing on one Android device from another, signed in to the same Google account.
 Android 10+, no root.
 
-- Dashboard with what is playing, cameras and batteries on your devices
+- Choose what each device does: control others, be controlled, or both
+- Dashboard with what is playing, cameras and the battery of every device on your account
 - Google sign-in, device list with online status
 - Light and dark mode, or follow the system, with an ink splat when it changes
 - Play / pause / next / previous, with title, album art and a draggable seek bar
@@ -26,6 +27,17 @@ Android 10+, no root.
 - Alerts when a device's battery reaches 15% or is fully charged
 - Find device: rings at full alarm volume for up to a minute, even on silent, with an optional message and
   blinking flashlight
+
+## What each device does
+
+Farhand asks on first start, and you can change it in Settings, under **What this device does**.
+
+| | Control other devices | Be controlled | Both |
+|---|---|---|---|
+| Dashboard, remotes, alerts, share menu, widget and tile | Yes | No | Yes |
+| Can be controlled and used as a camera | No | Yes | Yes |
+
+This decides what the app offers. It is not a lock: anyone who can open Settings on the device can change it.
 
 ## Firebase setup (once)
 
@@ -112,14 +124,27 @@ Limits:
 - Android shows a green dot while the camera is in use. Farhand does not hide it.
 - An alert says that something moved, but has no picture.
 - Alerts come at most once a minute. The watching phone is also told when the camera is turned off or lost for three minutes.
-- Video goes directly between the devices, so some mobile networks and strict firewalls block it. A TURN relay server
-  would fix that, but none is set up.
+- Video goes directly between the devices, so some mobile networks and strict firewalls block it. A relay fixes that:
+  see below.
 - Don't rely on it as the only way to keep a child or a home safe.
 
 Video and sound use WebRTC, which always encrypts them. Firestore only carries the connection details, including the
 devices' IP addresses, and they are deleted when watching ends. A Google STUN server tells each device its public address.
 The library is [webrtc-sdk/android](https://github.com/webrtc-sdk/android), because Google no longer publishes its own
 builds; it adds roughly 12 MB per processor type.
+
+### Watch from any network
+
+When two networks won't connect directly, video and recordings can go through
+[Cloudflare Realtime TURN](https://developers.cloudflare.com/realtime/turn/). It stays encrypted between the devices.
+
+1. In the Cloudflare dashboard, open Realtime, then TURN Server, and create a key.
+2. On the device that is on most of the time, usually the camera, open Settings, then Watch from any network.
+3. Tap **Enter the key on this device** and paste the key ID and the key secret.
+
+The key is encrypted with Android Keystore and stays on that device. It creates passes that last 24 hours and shares only
+those with your other devices through `users/{uid}/relay/pass`. If you enter a key on another device, the first one drops its
+key, so only one device has it. It renews them while it is on standby or Farhand is open.
 
 ## How it works
 

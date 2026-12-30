@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -52,15 +53,7 @@ fun SetupScreen(app: App, onBack: () -> Unit) {
         resumes++
         onPauseOrDispose { }
     }
-    val canNotify = remember(resumes) { Permissions.canPostNotifications(context) }
     val hasAccess = remember(resumes) { Permissions.hasNotificationAccess(context) }
-    val fullScreen = remember(resumes) { Permissions.canShowFullScreen(context) }
-    val batteryExempt = remember(resumes) { Permissions.isBatteryExempt(context) }
-
-    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        resumes++
-        if (!granted) context.open(Permissions.appNotificationSettingsIntent(context))
-    }
 
     Screen("Remote control", onBack) {
         val canEnable = hasAccess || controllable
@@ -84,45 +77,78 @@ fun SetupScreen(app: App, onBack: () -> Unit) {
             ) { enabled -> scope.launch { app.settings.setStayAwake(enabled) } }
         }
         SectionLabel("Permissions")
-        Step(
-            title = "Notifications",
-            body = "Shows when this device can be controlled.",
-            done = canNotify,
-        ) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else {
-                context.open(Permissions.appNotificationSettingsIntent(context))
-            }
-        }
-        Step(
-            title = "Media access",
-            body = "Android calls this notification access. Farhand does not read your notifications.",
-            done = hasAccess,
-            extra = {
-                if (!hasAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    Text(
-                        "Switch greyed out or \"Restricted setting\"? Try it once, then open App info, " +
-                            "tap the ⋮ menu and choose \"Allow restricted settings\".",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    TextButton(onClick = { context.open(Permissions.appInfoIntent(context)) }) { Text("Open App info") }
-                }
-            },
-        ) { context.open(Permissions.notificationAccessIntent(context)) }
-        Step(
-            title = "Battery",
-            body = "Keeps this device answering while its screen is off.",
-            done = batteryExempt,
-        ) { context.open(Permissions.batteryExemptionIntent(context)) }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            Step(
-                title = "Full-screen message",
-                body = "Optional. Shows Find messages over the lock screen.",
-                done = fullScreen,
-            ) { context.open(Permissions.fullScreenIntent(context)) }
-        }
+        AccessSteps(camera = false)
+    }
+}
 
+@Composable
+internal fun AccessSteps(camera: Boolean) {
+    val context = LocalContext.current
+    var checks by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        checks++
+        onPauseOrDispose { }
+    }
+    val canNotify = remember(checks) { Permissions.canPostNotifications(context) }
+    val hasAccess = remember(checks) { Permissions.hasNotificationAccess(context) }
+    val fullScreen = remember(checks) { Permissions.canShowFullScreen(context) }
+    val batteryExempt = remember(checks) { Permissions.isBatteryExempt(context) }
+    val canFilm = remember(checks) { Permissions.canFilm(context) }
+    val hasCamera = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
+
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        checks++
+        if (!granted) context.open(Permissions.appNotificationSettingsIntent(context))
+    }
+    val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        checks++
+        if (!Permissions.canFilm(context)) context.open(Permissions.appInfoIntent(context))
+    }
+
+    Step(
+        title = "Notifications",
+        body = "Shows when this device can be controlled.",
+        done = canNotify,
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            context.open(Permissions.appNotificationSettingsIntent(context))
+        }
+    }
+    Step(
+        title = "Media access",
+        body = "Android calls this notification access. Farhand does not read your notifications.",
+        done = hasAccess,
+        extra = {
+            if (!hasAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Text(
+                    "Switch greyed out or \"Restricted setting\"? Try it once, then open App info, " +
+                        "tap the ⋮ menu and choose \"Allow restricted settings\".",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                TextButton(onClick = { context.open(Permissions.appInfoIntent(context)) }) { Text("Open App info") }
+            }
+        },
+    ) { context.open(Permissions.notificationAccessIntent(context)) }
+    Step(
+        title = "Battery",
+        body = "Keeps this device answering while its screen is off.",
+        done = batteryExempt,
+    ) { context.open(Permissions.batteryExemptionIntent(context)) }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        Step(
+            title = "Full-screen message",
+            body = "Optional. Shows Find messages over the lock screen.",
+            done = fullScreen,
+        ) { context.open(Permissions.fullScreenIntent(context)) }
+    }
+    if (camera && hasCamera) {
+        Step(
+            title = "Camera and microphone",
+            body = "Optional. Lets your other devices turn on this camera.",
+            done = canFilm,
+        ) { askCamera.launch(Permissions.forCamera(sound = true)) }
     }
 }
 

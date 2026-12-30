@@ -16,6 +16,7 @@ import java.io.IOException
 class RecordingsClient(
     private val rtc: Rtc,
     private val cameras: CameraRepository,
+    private val relay: RelayRepository,
     private val uid: String,
     private val deviceId: String,
     private val patienceMs: Long = PATIENCE_MS,
@@ -25,7 +26,7 @@ class RecordingsClient(
     private val link = MutableStateFlow<RecordingLink?>(null)
 
     suspend fun run(): Nothing = keepConnected(statusFlow) {
-        val peer = Peer(rtc.factory)
+        val peer = Peer(rtc.factory, relay = relay.servers(uid))
         try {
             val wire = peer.openWire()
             cameras.dial(uid, deviceId, Line.RECORDINGS, peer, peer.offer(media = false)) {

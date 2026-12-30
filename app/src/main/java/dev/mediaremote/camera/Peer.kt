@@ -30,7 +30,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-class Peer(factory: PeerConnectionFactory, private val video: VideoSink? = null) {
+class Peer(
+    factory: PeerConnectionFactory,
+    private val video: VideoSink? = null,
+    private val relay: List<PeerConnection.IceServer> = emptyList(),
+) {
     private val gathering = MutableStateFlow(IceGatheringState.NEW)
     private val addresses = MutableStateFlow<List<String>>(emptyList())
     private val connectionState = MutableStateFlow(PeerConnectionState.NEW)
@@ -40,10 +44,12 @@ class Peer(factory: PeerConnectionFactory, private val video: VideoSink? = null)
 
     private val connection = factory.createPeerConnection(
         PeerConnection.RTCConfiguration(
-            listOf(PeerConnection.IceServer.builder(STUN_SERVER).createIceServer()),
+            relay + PeerConnection.IceServer.builder(STUN_SERVER).createIceServer(),
         ).apply { sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN },
         Events(),
     ) ?: throw IOException("Could not create a connection")
+
+    val hasRelay: Boolean get() = relay.isNotEmpty()
 
     fun openWire(): Wire = Wire(connection.createDataChannel("recordings", DataChannel.Init())).also { wires += it }
 
@@ -86,14 +92,18 @@ class Peer(factory: PeerConnectionFactory, private val video: VideoSink? = null)
     private suspend fun describe(create: (SdpObserver) -> Unit): String {
         val description = await(create) ?: throw IOException("No description")
         await { connection.setLocalDescription(it, description) }
-        withTimeoutOrNull(GATHER_MS) { awaitAddresses() }
+        withTimeoutOrNull(if (hasRelay) RELAY_GATHER_MS else GATHER_MS) { awaitAddresses() }
         return connection.localDescription.description
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun awaitAddresses() {
         combine(gathering, addresses) { state, found ->
-            state == IceGatheringState.COMPLETE && found.any { PUBLIC_ADDRESS in it }
+            if (hasRelay) {
+                found.any { RELAY_ADDRESS in it }
+            } else {
+                state == IceGatheringState.COMPLETE && found.any { PUBLIC_ADDRESS in it }
+            }
         }.mapLatest { ready ->
             delay(SETTLE_MS)
             ready
@@ -146,7 +156,9 @@ class Peer(factory: PeerConnectionFactory, private val video: VideoSink? = null)
     private companion object {
         const val STUN_SERVER = "stun:stun.l.google.com:19302"
         const val PUBLIC_ADDRESS = " typ srflx "
+        const val RELAY_ADDRESS = " typ relay "
         const val GATHER_MS = 3_000L
+        const val RELAY_GATHER_MS = 6_000L
         const val SETTLE_MS = 250L
         const val RECOVERY_MS = 10_000L
         val LOST = setOf(PeerConnectionState.FAILED, PeerConnectionState.CLOSED)

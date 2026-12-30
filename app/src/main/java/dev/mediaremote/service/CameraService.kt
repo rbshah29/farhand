@@ -129,6 +129,7 @@ class CameraService : Service() {
             }
         }
         launch { app.auth.user.collect { if (it == null) stopSelf() } }
+        launch { app.relay.keepFresh(uid) }
         launch {
             val battery = Channel<Unit>(Channel.CONFLATED)
             val monitor = BatteryMonitor(this@CameraService) { battery.trySend(Unit) }
@@ -292,7 +293,7 @@ class CameraService : Service() {
     private suspend fun answer(uid: String, deviceId: String, line: Line, call: Call, serve: Serve) {
         var peer: Peer? = null
         try {
-            peer = Peer(app.rtc.factory)
+            peer = Peer(app.rtc.factory, relay = app.relay.servers(uid))
             serve(peer, call.offer) { app.cameras.answer(uid, deviceId, line, call.id, it) }
         } catch (e: IOException) {
             Log.w(TAG, "Could not serve a viewer", e)
@@ -374,6 +375,7 @@ class CameraService : Service() {
 
         suspend fun standByIfAllowed(app: App) {
             val allowed = app.firebaseReady && app.auth.uid != null && app.settings.cameraRemote.first()
+            if (app.settings.role.first()?.controlled == false) return
             if (!allowed || app.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
             try {
                 ContextCompat.startForegroundService(app, intent(app, null))

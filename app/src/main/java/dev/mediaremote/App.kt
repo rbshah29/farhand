@@ -4,6 +4,7 @@ import android.app.Application
 import com.google.firebase.FirebaseApp
 import dev.mediaremote.camera.CameraHost
 import dev.mediaremote.camera.CameraRepository
+import dev.mediaremote.camera.RelayRepository
 import dev.mediaremote.camera.Rtc
 import dev.mediaremote.camera.Save
 import dev.mediaremote.data.AuthRepository
@@ -39,5 +40,6 @@ class App : Application() {
     val states by lazy { StateRepository() }
     val rtc by lazy { Rtc(this) }
     val cameras by lazy { CameraRepository() }
+    val relay by lazy { RelayRepository(settings) }
     val tvs by lazy { TvRepository(this) }
 }
